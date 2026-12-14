@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import maintenance as ops
+from schedule import units
 
 
 class Maintenance(unittest.TestCase):
@@ -66,6 +67,23 @@ class Maintenance(unittest.TestCase):
         with self.assertRaises(ops.InvalidSignature):
             ops.maintain(self.args, self.key)
 
+    def test_schedule(self):
+        options = dict(destination=Path('/srv/backups'), key=Path('/private/key'))
+        def generate(job, at):
+            return units(job, Path('/srv/atlas'), Path('/opt/venv/bin/python'), options, at)
+        backup = generate('backup', '02:00')
+        self.assertIn('--keep 30', backup['service'])
+        self.assertIn('Persistent=true', backup['timer'])
+        with self.assertRaises(ValueError):
+            generate('update', '04:00')
+        options.update(public=Path('/etc/public'), release=Path('/srv/release'))
+        self.assertIn('Persistent=false', generate('update', '04:00')['timer'])
+        with self.assertRaises(ValueError):
+            generate('update', '24:01')
+        options['destination'] = Path('/srv/%h')
+        with self.assertRaises(ValueError):
+            generate('update', '04:00')
+
     def test_mount(self):
         self.args.mount = self.directory
         with self.assertRaisesRegex(ValueError, 'mount missing'):
@@ -82,6 +100,10 @@ class Maintenance(unittest.TestCase):
         ops.maintain(self.args, self.key)
         self.assertIn(self.new, ops.ENV.read_text())
         self.assertFalse(ops.STATE.exists())
+        docker.reset_mock()
+        ops.maintain(self.args, self.key)
+        self.assertEqual(docker.call_count, 2)
+        self.assertEqual(docker.call_args.args[0], 'inspect')
 
     def test_failures(self):
         for failure in ('pull', 'health', 'backup'):

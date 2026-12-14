@@ -16,6 +16,24 @@ Without `--apply`, backup/update check configuration only; restore performs a fu
 
 Restores refuse existing destinations. Verify the recovered image pin, ownership, settings and attachments before use. Set data ownership for the web UID, supply matching Compose files and test with isolated networking and disconnected integrations. Rebuild external search indexes. During cutover stop writes, preserve the failed directory and reconcile later writes before switching. Never downgrade a migrated database in place.
 
+## Automated maintenance with user systemd
+
+Use these timers as an alternative to cron. Run as the deployment owner with Docker access. Enable lingering for that user on the host if needed so timers survive logout. Ensure the user service manager can reach Docker. Run the generator from the same permanent Python environment with cryptography installed. Use a private, operator-owned directory outside the checkout for the 32-byte key, readable only by this user. First complete a manual backup and isolated restore. Substitute your existing dedicated directories and key path.
+
+```sh
+python3 schedule.py backup /srv/atlas-backups --key /etc/denatlas.key --at 02:00 --output backup-units
+systemd-analyze --user verify backup-units/*
+systemctl --user link "$PWD"/backup-units/*
+systemctl --user daemon-reload
+systemctl --user enable --now denatlas-backup.timer
+systemctl --user list-timers denatlas-backup.timer
+journalctl --user -u denatlas-backup.service
+```
+
+Add `--mount /mnt/atlas` for a remote destination beneath that mount. A missed backup runs at next startup and may interrupt service. The timer keeps 30 archives. To stop scheduling use `systemctl --user disable --now denatlas-backup.timer`. Keep generated files in place. The generator refuses existing output directories.
+
+Only after configuring the trusted stable publisher below, generate the update pair with `python3 schedule.py update /srv/atlas-upgrades --key /etc/denatlas.key --release /srv/releases/stable.json --public /etc/denatlas-release.pub --at 04:00 --output update-units` and repeat verification, linking and activation with `update-units` and `denatlas-update.timer`. Use separate windows. Updates skip missed starts. A valid signed target already installed performs a health check without restarting web. Expired manifests fail closed. Monitor failed units and review the maintenance journal before retrying. The beta has no public stable feed.
+
 ## Portable evidence
 
 From this directory, use `python3 export.py /srv/atlas-drill/data/db.db OWNER_ID /srv/private/atlas-export` with a verified isolated restore and the exact internal user ID. The parent must exist and be private. The new directory contains plaintext JSONL captures, evidence and chat messages for this owner and a manifest with row counts and SHA-256 checksums. Protect it like the live database. This export excludes attachments, legacy bookmarks, secrets and settings. Keep the encrypted backup for full recovery.

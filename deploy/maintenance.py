@@ -148,7 +148,7 @@ def verify_release(path, public, image):
     release = json.loads(raw)
     target = release['image']
     require(re.fullmatch(IMAGE, target) and target.split('@')[0] == image.split('@')[0]
-            and target != image and release['from'] == image and release['channel'] == 'stable'
+            and (target == image or release['from'] == image) and release['channel'] == 'stable'
             and re.fullmatch(r'v\d+\.\d+\.\d+', release['version'])
             and release['migration'] == 'none' and release['healthy'] is True
             and release['platform'] == 'linux/' + {'x86_64': 'amd64', 'aarch64': 'arm64'}[platform.machine()]
@@ -192,6 +192,11 @@ def maintain(args, key):
     if args.command == 'update':
         require(not Path('.pause-updates').exists(), 'updates paused')
         release = verify_release(args.release, args.public, image)
+        if release['image'] == image:
+            require(not STATE.exists(), 'review previous maintenance journal first')
+            check_running(image)
+            print('Already on signed target')
+            return
         print('Stable candidate:', release['version'], release['image'])
     size = sum(path.stat().st_size + 2048 for path in DATA.rglob('*')) + 2**26
     require(shutil.disk_usage(directory).free > size and shutil.disk_usage('.').free > 3 * size,
