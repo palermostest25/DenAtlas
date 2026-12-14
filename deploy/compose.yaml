@@ -7,7 +7,7 @@ services:
     security_opt: [no-new-privileges:true]
     user: "${DENATLAS_UID:-1000}:${DENATLAS_GID:-1000}"
     tmpfs:
-      - /run:uid=${DENATLAS_UID:-1000},gid=${DENATLAS_GID:-1000},mode=0755
+      - /run:exec,nosuid,nodev,uid=${DENATLAS_UID:-1000},gid=${DENATLAS_GID:-1000},mode=0755,size=32m
     environment:
       DATA_DIR: /data
       NEXTAUTH_URL: ${NEXTAUTH_URL:?Set canonical origin}

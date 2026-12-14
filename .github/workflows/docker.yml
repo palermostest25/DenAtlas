@@ -12,7 +12,7 @@ permissions:
   packages: write
 env:
   IMAGE: ghcr.io/palermostest25/denatlas
-concurrency: denatlas-${{ github.sha }}
+concurrency: denatlas-${{ github.sha }}-${{ inputs.smoke_digest }}
 
 jobs:
   build:
