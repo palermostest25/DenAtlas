@@ -24,7 +24,7 @@ const MarkdownReadonly = dynamic(() =>
   ),
 );
 
-const GITHUB_OWNER_REPO = "karakeep-app/karakeep";
+const GITHUB_OWNER_REPO = "palermostest25/DenAtlas";
 const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER_REPO}`;
 const GITHUB_RELEASE_URL = `${GITHUB_REPO_URL}/releases/tag/`;
 const RELEASE_API_URL = `https://api.github.com/repos/${GITHUB_OWNER_REPO}/releases/tags/`;
@@ -38,7 +38,7 @@ const zGitHubReleaseSchema = z.object({
 });
 
 function isStableRelease(version?: string) {
-  if (!version) {
+  if (!version || !/^\d+\.\d+\.\d+$/.test(version)) {
     return false;
   }
   const normalized = version.toLowerCase();
@@ -70,7 +70,7 @@ export default function SidebarVersion({
   const stableRelease = isStableRelease(effectiveChangelogVersion);
   const displayVersion = serverVersion ?? "unknown";
   const changelogDisplayVersion = effectiveChangelogVersion ?? displayVersion;
-  const versionLabel = `Karakeep v${displayVersion}`;
+  const versionLabel = `DenAtlas ${displayVersion.slice(0, 12)}`;
   const releasePageUrl = useMemo(() => {
     if (
       !effectiveChangelogVersion ||

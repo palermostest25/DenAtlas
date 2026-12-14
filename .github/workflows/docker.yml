@@ -1,9 +1,6 @@
 name: DenAtlas candidate images
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['apps/**', 'packages/**', 'docker/**', '.github/workflows/docker.yml']
 
 permissions:
   contents: read

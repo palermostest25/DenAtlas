@@ -137,7 +137,7 @@ export function capture(db: Connection, owner: string, input: Capture) {
         new Date().toISOString(),
       );
       const insert = db.prepare(
-        "INSERT INTO atlasEvidence VALUES (?,?,?,?,?,?)",
+        "INSERT INTO atlasEvidence(owner,receipt,entity,title,url,body) VALUES (?,?,?,?,?,?)",
       );
       for (const [entity, entry] of entries)
         insert.run(

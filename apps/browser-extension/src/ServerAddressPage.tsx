@@ -67,8 +67,13 @@ export default function ServerAddressPage() {
       return;
     }
 
-    if (!isHttpUrl(address)) {
-      setError("Server address must start with http:// or https://");
+    if (
+      !isHttpUrl(address) ||
+      !URL.canParse(address) ||
+      !address.startsWith("https://") ||
+      new URL(address).origin !== address.replace(/\/$/, "")
+    ) {
+      setError("Enter an HTTPS origin without a path or credentials.");
       return;
     }
 
@@ -83,10 +88,13 @@ export default function ServerAddressPage() {
       {} as Record<string, string>,
     );
 
-    setSettings((s) => ({
-      ...s,
-      address: address.replace(/\/$/, ""),
-      customHeaders: headersObject,
+    const origin = new URL(address).origin;
+    const changed = !!settings.address && origin !== settings.address;
+    setSettings((previous) => ({
+      ...previous,
+      address: origin,
+      ...(changed && { apiKey: "", apiKeyId: undefined }),
+      customHeaders: changed ? {} : headersObject,
     }));
     navigate(-1);
   };
@@ -109,7 +117,7 @@ export default function ServerAddressPage() {
           id="address"
           name="address"
           value={serverAddress}
-          placeholder="https://cloud.karakeep.com"
+          placeholder="https://atlas.example.org"
           autoComplete="url"
           autoFocus
           onChange={(e) => {
@@ -118,8 +126,7 @@ export default function ServerAddressPage() {
           }}
         />
         <p className="text-xs text-muted-foreground">
-          Use https://cloud.karakeep.com for Karakeep Cloud, or the address of
-          your self-hosted instance.
+          Enter the HTTPS address of your DenAtlas server.
         </p>
       </section>
 

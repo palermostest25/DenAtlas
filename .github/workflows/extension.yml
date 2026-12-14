@@ -1,11 +1,48 @@
-name: Extension Release Build
+name: DenAtlas client previews
+permissions:
+  contents: read
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - 'extension/v[0-9]+.[0-9]+.[0-9]+'
 
 jobs:
+  desktop:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv .venv
+          if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source .venv/Scripts/activate; fi
+          python -m pip install -r requirements.txt pyinstaller==6.22.3
+          python -c 'import tkinter'
+          python -m unittest
+          python -m PyInstaller --windowed --name DenAtlas --collect-submodules pystray --collect-submodules keyring.backends main.py
+          if [ -d dist/DenAtlas.app ]; then
+            hdiutil create -srcfolder dist/DenAtlas.app -format UDZO DenAtlas.dmg
+          else
+            tar -czf DenAtlas.tar.gz -C dist DenAtlas
+          fi
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: denatlas-unsigned-${{ matrix.os }}
+          path: |
+            apps/desktop/DenAtlas.tar.gz
+            apps/desktop/DenAtlas.dmg
+          if-no-files-found: error
   build:
     runs-on: ubuntu-latest
     steps:
@@ -30,11 +67,11 @@ jobs:
       - name: Upload Extension Archive (chrome)
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: karakeep-extension-chrome
+          name: denatlas-extension-chrome
           path: apps/browser-extension/dist-chrome/*
 
       - name: Upload Extension Archive (firefox)
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: karakeep-extension-firefox
+          name: denatlas-extension-firefox
           path: apps/browser-extension/dist-firefox/*

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Karakeep",
-  "description": "An extension to bookmark links to karakeep.com",
+  "name": "DenAtlas",
+  "description": "Save bookmarks to your self-hosted DenAtlas server.",
   "version": "1.2.14",
   "icons": {
     "16": "public/logo-16.png",
@@ -38,7 +38,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "addon@karakeep.app"
+      "id": "denatlas@denby.dev"
     }
   },
   "content_security_policy": {
@@ -65,7 +65,7 @@
       "suggested_key": {
         "default": "Ctrl+Shift+E"
       },
-      "description": "Send the current page URL to Karakeep."
+      "description": "Send the current page URL to DenAtlas."
     }
   }
 }

@@ -13,6 +13,7 @@ CREATE TABLE atlasReceipts (
 );
 --> statement-breakpoint
 CREATE TABLE atlasEvidence (
+  evidenceId INTEGER PRIMARY KEY,
   owner TEXT NOT NULL,
   receipt TEXT NOT NULL,
   entity TEXT NOT NULL,

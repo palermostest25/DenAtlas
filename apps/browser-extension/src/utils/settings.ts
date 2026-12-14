@@ -7,7 +7,7 @@ export const DEFAULT_SHOW_COUNT_BADGE = false;
 const zSettingsSchema = z.object({
   apiKey: z.string(),
   apiKeyId: z.string().optional(),
-  address: z.string().optional().default("https://cloud.karakeep.com"),
+  address: z.string().optional().default(""),
   theme: z.enum(["light", "dark", "system"]).optional().default("system"),
   showCountBadge: z.boolean().default(DEFAULT_SHOW_COUNT_BADGE),
   useBadgeCache: z.boolean().default(true),
@@ -20,7 +20,7 @@ const zSettingsSchema = z.object({
 
 const DEFAULT_SETTINGS: Settings = {
   apiKey: "",
-  address: "https://cloud.karakeep.com",
+  address: "",
   theme: "system",
   showCountBadge: DEFAULT_SHOW_COUNT_BADGE,
   useBadgeCache: true,
@@ -33,7 +33,7 @@ const DEFAULT_SETTINGS: Settings = {
 
 export type Settings = z.infer<typeof zSettingsSchema>;
 
-const STORAGE = chrome.storage.sync;
+const STORAGE = chrome.storage.local;
 
 export default function usePluginSettings() {
   const [settings, setSettingsInternal] =

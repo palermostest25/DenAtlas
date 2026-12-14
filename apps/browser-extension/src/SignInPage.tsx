@@ -17,7 +17,7 @@ const enum LoginType {
 }
 
 const CONNECTION_ERROR_MESSAGE =
-  "Couldn't connect to this Karakeep server. Check the server address and your internet connection, then try again.";
+  "Couldn't connect to DenAtlas. Check the server address and your internet connection, then try again.";
 
 function getLoginErrorMessage(
   error: { data?: { code?: string } | null; message: string },
@@ -78,6 +78,10 @@ export default function SignInPage() {
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!settings.address) {
+      navigate("/server");
+      return;
+    }
     setError(undefined);
     if (loginType === LoginType.Password) {
       const randStr = (Math.random() + 1).toString(36).substring(5);
@@ -168,7 +172,8 @@ export default function SignInPage() {
         >
           <Server className="size-3.5 shrink-0" />
           <span className="truncate">
-            {settings.address.replace(/^https?:\/\//, "")}
+            {settings.address.replace(/^https?:\/\//, "") ||
+              "Choose your server"}
           </span>
         </button>
         <button
@@ -188,7 +193,7 @@ export default function SignInPage() {
             : "Use your password instead"}
         </button>
         <span>
-          New to Karakeep?{" "}
+          New to DenAtlas?{" "}
           <a
             href={`${settings.address}/signup`}
             target="_blank"
