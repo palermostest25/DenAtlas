@@ -4,14 +4,14 @@ export default {
   expo: {
     ...(IS_DEV
       ? {
-          name: "Karakeep (Dev)",
-          scheme: "karakeep-dev",
+          name: "DenAtlas (Dev)",
+          scheme: "denatlas-dev",
         }
       : {
-          name: "Karakeep",
-          scheme: "karakeep",
+          name: "DenAtlas",
+          scheme: "denatlas",
         }),
-    slug: "hoarder",
+    slug: "denatlas",
     version: "1.17.0",
     orientation: "portrait",
     icon: "./assets/icon.png",
@@ -27,8 +27,8 @@ export default {
         tinted: "./assets/icon-tinted.png",
       },
       bundleIdentifier: IS_DEV
-        ? "app.hoarder.hoardermobile.dev"
-        : "app.hoarder.hoardermobile",
+        ? "dev.denby.denatlas.dev"
+        : "dev.denby.denatlas",
       splash: {
         image: "./assets/splash.png",
         resizeMode: "contain",
@@ -44,7 +44,7 @@ export default {
       },
       infoPlist: {
         NSAppTransportSecurity: {
-          NSAllowsArbitraryLoads: true,
+          NSAllowsArbitraryLoads: IS_DEV,
         },
       },
       buildNumber: "64",
@@ -65,9 +65,7 @@ export default {
           backgroundColor: "#000000",
         },
       },
-      package: IS_DEV
-        ? "app.hoarder.hoardermobile.dev"
-        : "app.hoarder.hoardermobile",
+      package: IS_DEV ? "dev.denby.denatlas.dev" : "dev.denby.denatlas",
       versionCode: 64,
     },
     plugins: [
@@ -102,7 +100,7 @@ export default {
         "expo-build-properties",
         {
           android: {
-            usesCleartextTraffic: true,
+            usesCleartextTraffic: IS_DEV,
             targetSdkVersion: 36,
             ndkVersion: "27.1.12297006",
             enableMinifyInReleaseBuilds: true,
@@ -129,9 +127,6 @@ export default {
     extra: {
       router: {
         origin: false,
-      },
-      eas: {
-        projectId: "d6d14643-ad43-4cd3-902a-92c5944d5e45",
       },
     },
   },

@@ -21,7 +21,7 @@ enum LoginType {
   ApiKey,
 }
 
-const DEFAULT_SERVER_ADDRESS = "https://cloud.karakeep.com";
+const DEFAULT_SERVER_ADDRESS = "";
 // Survives a trip to the server sheet, which you'd make because of a failed
 // sign-in; retyping credentials at that point is the last thing anyone wants.
 const credentialDraft = { email: "", password: "", apiKey: "" };
@@ -127,9 +127,13 @@ export default function Signin() {
   const serverAddress = settings.address ?? DEFAULT_SERVER_ADDRESS;
 
   const onSignUp = async () => {
-    const signupUrl = `${serverAddress}/signup?redirectUrl=${encodeURIComponent("karakeep://signin")}&skipSessionRedirect=1`;
+    if (!serverAddress) {
+      setError(t("auth.server_address_required"));
+      return;
+    }
+    const signupUrl = `${serverAddress}/signup?redirectUrl=${encodeURIComponent("denatlas://signin")}&skipSessionRedirect=1`;
 
-    await WebBrowser.openAuthSessionAsync(signupUrl, "karakeep://signin");
+    await WebBrowser.openAuthSessionAsync(signupUrl, "denatlas://signin");
   };
 
   const onSignin = () => {
@@ -334,7 +338,8 @@ export default function Signin() {
             >
               {t("auth.server_label")}{" "}
               <Text variant="footnote" className="text-primary">
-                {serverAddress.replace(/^https?:\/\//, "")}
+                {serverAddress.replace(/^https?:\/\//, "") ||
+                  t("auth.server_address")}
               </Text>
             </Text>
           </Pressable>

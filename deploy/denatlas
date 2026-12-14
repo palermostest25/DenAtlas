@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+case "${1:-}" in
+  install)
+    [[ $(uname -s) == Linux && $(uname -m) =~ ^(x86_64|aarch64)$ && $EUID != 0 ]] || { echo 'Run as a non-root Linux user (amd64 or arm64).' >&2; exit 1; }
+    docker compose version >/dev/null
+    docker info >/dev/null
+    if [[ ! -e .env ]]; then
+      [[ ! -e data && ! -L data && ! -L .env ]] || { echo 'Existing data: restore the matching .env first.' >&2; exit 1; }
+      [[ ${2:-} =~ ^ghcr\.io/palermostest25/denatlas@sha256:[a-f0-9]{64}$ ]] || { echo 'Supply a verified image digest.' >&2; exit 1; }
+      [[ $(df -Pk . | awk 'END {print $4}') -gt 4194304 ]] || { echo 'Need at least 4 GiB free.' >&2; exit 1; }
+      python3 -c 'import socket; socket.socket().bind(("127.0.0.1",8080))'
+      docker pull "$2"
+      config=$(mktemp .env.XXXXXXXX)
+      trap 'rm -f "$config"' EXIT
+      secret=$(openssl rand -hex 32)
+      printf 'DENATLAS_IMAGE=%s\nDENATLAS_UID=%s\nDENATLAS_GID=%s\nNEXTAUTH_URL=http://localhost:8080\nNEXTAUTH_SECRET=%s\nDISABLE_SIGNUPS=false\n' "$2" "$(id -u)" "$(id -g)" "$secret" > "$config"
+      ln "$config" .env
+      mkdir data
+    fi
+    ;;
+  lock)
+    [[ -f .env && ! -L .env ]]
+    sed -i 's/^DISABLE_SIGNUPS=false$/DISABLE_SIGNUPS=true/' .env
+    ;;
+  *) echo 'Usage: ./denatlas install IMAGE@sha256:DIGEST | ./denatlas lock' >&2; exit 2 ;;
+esac
+[[ -d data && ! -L data && -w data && -f .env && ! -L .env ]]
+docker compose config --quiet
+docker compose up -d --wait --wait-timeout 180

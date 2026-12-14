@@ -160,12 +160,12 @@ jobs:
         working-directory: packages/e2e_tests
         run: pnpm exec playwright install --with-deps chromium
 
-      # Each package starts its own Vitest worker pool. Starting all eight
-      # alongside the image build can time out the first auth test on 4 vCPUs.
-      # The plugins tests aren't run, and the e2e tests run below.
+      - name: Wait for Playwright and the E2E images
+        wait: [playwright, e2e-web-image, e2e-pulled-images]
+
       - name: Unit Tests
         run: >-
-          pnpm exec turbo run test --concurrency=3 --log-order=grouped
+          pnpm exec turbo run test --concurrency=1 --log-order=grouped
           --filter=@karakeep/shared
           --filter=@karakeep/trpc
           --filter=@karakeep/workers
@@ -184,9 +184,6 @@ jobs:
           pip install -r apps/desktop/requirements.txt
           (cd deploy && python -B -m unittest)
           (cd apps/desktop && python -B -m unittest)
-
-      - name: Wait for Playwright and the E2E images
-        wait: [playwright, e2e-web-image, e2e-pulled-images]
 
       # Vitest starts the slowest test files first when it has their timings
       # from earlier runs, and the largest files first otherwise. Each run

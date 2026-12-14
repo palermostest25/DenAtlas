@@ -210,7 +210,7 @@ const REQUEST_ORIGIN = "*";
 function getTrustedOrigins(request: Request | undefined): string[] {
   // The mobile app's deep links are allowed as callback urls (e.g. after
   // verifying an email address).
-  const origins = ["karakeep://"];
+  const origins = ["karakeep://", "denatlas://signin"];
   for (const origin of serverConfig.auth.trustedOrigins) {
     if (origin === REQUEST_ORIGIN) {
       origins.push(...getRequestOrigins(request));

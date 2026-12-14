@@ -25,7 +25,12 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          python3 -m venv .venv
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install python-tk@3.13
+            "$(brew --prefix python@3.13)/bin/python3.13" -m venv .venv
+          else
+            python3 -m venv .venv
+          fi
           if [ -f .venv/bin/activate ]; then source .venv/bin/activate; else source .venv/Scripts/activate; fi
           python -m pip install -r requirements.txt pyinstaller==6.22.3
           python -c 'import tkinter'

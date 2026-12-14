@@ -1,0 +1,27 @@
+name: denatlas
+services:
+  web:
+    image: ${DENATLAS_IMAGE:?Supply a verified DenAtlas digest}
+    restart: unless-stopped
+    stop_grace_period: 90s
+    security_opt: [no-new-privileges:true]
+    user: "${DENATLAS_UID:-1000}:${DENATLAS_GID:-1000}"
+    environment:
+      DATA_DIR: /data
+      NEXTAUTH_URL: ${NEXTAUTH_URL:?Set canonical origin}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?Generate an authentication secret}
+      AUTH_TRUSTED_ORIGINS: ${NEXTAUTH_URL}
+      DISABLE_SIGNUPS: ${DISABLE_SIGNUPS:-true}
+      DISABLE_NEW_RELEASE_CHECK: "true"
+      CRAWLER_HEADLESS_BROWSER: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:${DENATLAS_PORT:-8080}:3000"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:3000/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
