@@ -44,15 +44,13 @@ export async function searchKnowledge({
     });
     if (!response.ok) throw new Error();
     const { records } = resultSchema.parse(await response.json());
-    const evidence = records
-      .slice(0, limit)
-      .map((record) => ({
-        ...record,
-        title: record.title.slice(0, 200),
-        why: record.why?.slice(0, 500) || null,
-        text: record.text.slice(0, 1000),
-        url: record.url?.slice(0, 2048) ?? null,
-      }));
+    const evidence = records.slice(0, limit).map((record) => ({
+      ...record,
+      title: record.title.slice(0, 200),
+      why: record.why?.slice(0, 500) || null,
+      text: record.text.slice(0, 1000),
+      url: record.url?.slice(0, 2048) ?? null,
+    }));
     return {
       content: [
         { type: "text", text: JSON.stringify({ untrustedEvidence: evidence }) },
