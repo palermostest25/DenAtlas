@@ -17,13 +17,9 @@ export default function ServerAddress() {
   const { name: nameLabel } = useCommonStrings();
   const { colors } = useColorScheme();
   const { settings, setSettings } = useAppSettings();
-  const [address, setAddress] = useState(
-    settings.address ?? "https://cloud.karakeep.com",
-  );
+  const [address, setAddress] = useState(settings.address ?? "");
   const [error, setError] = useState<string | undefined>();
-  const allowLeave = useDiscardGuard(
-    address !== (settings.address ?? "https://cloud.karakeep.com"),
-  );
+  const allowLeave = useDiscardGuard(address !== (settings.address ?? ""));
 
   // Custom headers state
   const [headers, setHeaders] = useState<{ key: string; value: string }[]>(
@@ -91,10 +87,12 @@ export default function ServerAddress() {
 
     // Remove trailing slash and save
     const cleanedAddress = trimmedAddress.replace(/\/$/, "");
+    const changed = !!settings.address && settings.address !== cleanedAddress;
     setSettings({
       ...settings,
       address: cleanedAddress,
-      customHeaders: headersObject,
+      ...(changed && { apiKey: undefined, apiKeyId: undefined }),
+      customHeaders: changed ? {} : headersObject,
     });
     allowLeave();
     router.back();
@@ -119,7 +117,7 @@ export default function ServerAddress() {
         <GroupedSection header={t("headers.server_address")}>
           <Input
             accessibilityLabel={t("server_address.address_label")}
-            placeholder="https://cloud.karakeep.com"
+            placeholder="https://atlas.example.org"
             value={address}
             onChangeText={(text) => {
               setAddress(text);

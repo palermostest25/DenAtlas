@@ -339,7 +339,7 @@ export default function Signin() {
               {t("auth.server_label")}{" "}
               <Text variant="footnote" className="text-primary">
                 {serverAddress.replace(/^https?:\/\//, "") ||
-                  t("auth.server_address")}
+                  t("server_address.address_label")}
               </Text>
             </Text>
           </Pressable>

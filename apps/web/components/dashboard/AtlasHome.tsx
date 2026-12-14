@@ -28,6 +28,76 @@ interface AtlasRecord {
   createdAt: string;
   why: string | null;
   observations: number;
+  receiptId: string | null;
+}
+
+function Evidence({ record }: { record: AtlasRecord }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const { data, isError, refetch } = useQuery({
+    queryKey: [
+      "atlas-history",
+      record.id,
+      record.receiptId,
+      record.observations,
+    ],
+    enabled: open && !!record.receiptId,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({
+      signal,
+    }): Promise<
+      {
+        id: string;
+        source: string;
+        createdAt: string;
+        why: string | null;
+        raw: string;
+      }[]
+    > => {
+      const response = await fetch(`/api/atlas?history=${record.id}`, {
+        signal,
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error();
+      return (await response.json()).observations;
+    },
+  });
+  if (!record.receiptId && !record.text) return null;
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-1 text-xs font-medium">
+        {t("atlas.evidence")}
+      </summary>
+      <div className="max-h-64 space-y-3 overflow-auto rounded-md bg-muted p-3">
+        {!record.receiptId ? (
+          <p dir="auto" className="whitespace-pre-wrap">
+            {record.text}
+          </p>
+        ) : isError ? (
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            {t("actions.retry")}
+          </Button>
+        ) : !data ? (
+          t("atlas.loading")
+        ) : (
+          data.map((item) => (
+            <article key={item.id}>
+              <p className="text-xs text-muted-foreground">
+                {item.source} · {new Date(item.createdAt).toLocaleString()}
+              </p>
+              <p dir="auto" className="font-medium">
+                {item.why || t("atlas.unknown")}
+              </p>
+              <p dir="auto" className="whitespace-pre-wrap">
+                {item.raw}
+              </p>
+            </article>
+          ))
+        )}
+      </div>
+    </details>
+  );
 }
 
 function Result({ record }: { record: AtlasRecord }) {
@@ -84,19 +154,7 @@ function Result({ record }: { record: AtlasRecord }) {
           </time>
           <span>{t("atlas.observations", { count: record.observations })}</span>
         </div>
-        {record.text && record.text !== url && record.text !== record.title && (
-          <details>
-            <summary className="cursor-pointer py-1 text-xs font-medium">
-              {t("atlas.evidence")}
-            </summary>
-            <p
-              dir="auto"
-              className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3"
-            >
-              {record.text}
-            </p>
-          </details>
-        )}
+        <Evidence record={record} />
         <span role="status" className="text-xs text-muted-foreground">
           {copyStatus === "copied" && t("actions.copied")}
           {copyStatus === "failed" && t("atlas.copy_error")}

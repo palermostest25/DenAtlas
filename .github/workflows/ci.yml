@@ -202,6 +202,14 @@ jobs:
           # The images were built above.
           E2E_TEST_NO_BUILD: "1"
 
+      - name: Atlas browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: atlas-browser-${{ github.run_attempt }}
+          path: packages/e2e_tests/atlas-screenshots/
+          retention-days: 7
+
       - name: Upload Docker Logs
         if: failure()
         uses: actions/upload-artifact@v4.6.2

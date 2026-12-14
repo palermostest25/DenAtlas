@@ -1,6 +1,11 @@
 name: DenAtlas candidate images
 on:
   workflow_dispatch:
+    inputs:
+      smoke_digest:
+        description: Existing candidate sha256 digest to smoke-test without rebuilding
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -11,7 +16,7 @@ concurrency: denatlas-${{ github.sha }}
 
 jobs:
   build:
-    if: github.repository == 'palermostest25/DenAtlas' && github.ref == 'refs/heads/main'
+    if: github.repository == 'palermostest25/DenAtlas' && github.ref == 'refs/heads/main' && !inputs.smoke_digest
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +48,7 @@ jobs:
           sbom: true
   manifest:
     needs: build
+    if: always() && github.repository == 'palermostest25/DenAtlas' && github.ref == 'refs/heads/main' && (needs.build.result == 'success' || inputs.smoke_digest != '')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.3.1
@@ -54,13 +60,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - run: |
-          ref="$IMAGE:sha-$GITHUB_SHA"
-          docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
-          docker buildx imagetools inspect "$ref" | tee -a "$GITHUB_STEP_SUMMARY"
-          digest=$(docker buildx imagetools inspect "$ref" | awk '$1 == "Digest:" {print $2}')
+      - env:
+          EXISTING_DIGEST: ${{ inputs.smoke_digest }}
+        run: |
+          digest="$EXISTING_DIGEST"
+          if [[ -z "$digest" ]]; then
+            ref="$IMAGE:sha-$GITHUB_SHA"
+            docker buildx imagetools create -t "$ref" "$ref-amd64" "$ref-arm64"
+            docker buildx imagetools inspect "$ref" | tee -a "$GITHUB_STEP_SUMMARY"
+            digest=$(docker buildx imagetools inspect "$ref" | awk '$1 == "Digest:" {print $2}')
+          fi
           deploy/denatlas install "$IMAGE@$digest"
           node tools/smoke-atlas.mjs
           deploy/denatlas lock
           docker compose -f deploy/compose.yaml restart web
           docker compose -f deploy/compose.yaml up -d --wait
+      - if: failure()
+        working-directory: deploy
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=50 web | grep -Ei 'permission|denied|error|failed|fatal|s6-' | grep -Eiv 'token|password|key|secret|authorization|cookie' || true

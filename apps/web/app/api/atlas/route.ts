@@ -1,7 +1,13 @@
 import { createContextFromRequest } from "@/server/api/client";
 import { z } from "zod";
 
-import { capture, CaptureError, recall, undo } from "@karakeep/db/atlas";
+import {
+  capture,
+  CaptureError,
+  history,
+  recall,
+  undo,
+} from "@karakeep/db/atlas";
 import serverConfig from "@karakeep/shared/config";
 import { getReadOnlyModeError } from "@karakeep/shared/readOnlyMode";
 import { apiKeyScopesGrantScope } from "@karakeep/shared/types/apiKeys";
@@ -40,6 +46,12 @@ async function handle(request: Request) {
   )
     return reply({ error: "Missing DenAtlas permission." }, 403);
   if (read) {
+    const entity = new URL(request.url).searchParams.get("history");
+    if (entity) {
+      if (!/^[a-f0-9]{64}$/.test(entity))
+        return reply({ error: "Invalid record ID." }, 400);
+      return reply({ observations: history(db.$client, user.id, entity) });
+    }
     const query = new URL(request.url).searchParams.get("q") ?? "";
     if (query.length > 512) return reply({ error: "Query too long." }, 400);
     const bookmarks =

@@ -251,6 +251,14 @@ export function recall(
   return [...unique.values()].slice(0, 30);
 }
 
+export function history(db: Connection, owner: string, entity: string) {
+  return db
+    .prepare(`SELECT receipt.id,receipt.source,receipt.externalId,receipt.createdAt,receipt.why,receipt.raw
+    FROM atlasEvidence evidence JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
+    WHERE evidence.owner=? AND evidence.entity=? ORDER BY receipt.createdAt DESC, evidence.rowid DESC LIMIT 50`)
+    .all(owner, entity);
+}
+
 interface AtlasRecord {
   id: string;
   title: string;

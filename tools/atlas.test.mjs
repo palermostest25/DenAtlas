@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { capture, recall, undo } from "../packages/db/atlas.ts";
+import { capture, history, recall, undo } from "../packages/db/atlas.ts";
 
 const migrations = JSON.parse(
   readFileSync("packages/db/drizzle/meta/_journal.json"),
@@ -92,6 +92,12 @@ test("three observations, independent accounts, distinct fragments and forks", (
       requestId: randomUUID(),
     });
   assert.equal(recall(db, "one", url)[0].observations, 3);
+  const entity = recall(db, "one", url)[0].id;
+  assert.deepEqual(
+    history(db, "one", entity).map((row) => row.source),
+    ["manual", "browser", "github"],
+  );
+  assert.deepEqual(history(db, "two", entity), []);
   for (const account of ["home", "work"])
     capture(db, "one", { text: url, account, requestId: randomUUID() });
   for (const text of [
