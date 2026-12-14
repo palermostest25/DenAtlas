@@ -1,5 +1,11 @@
 # Read-only connector CLI (preview)
 
+### TrueNAS SCALE 25.10 dataset metadata
+
+Use the separate WebSocket transport with Node 26. Provide `TRUENAS_ORIGIN=https://storage.example` (trusted TLS origin), `TRUENAS_DATASETS='["pool/music","pool/documents"]'` (exact approved filesystem names, no wildcards), and a read-only `DENATLAS_TRUENAS_TOKEN` from your secret manager. Run `node tools/connectors/truenas.ts lab` and review the private JSONL output before import. This uses [JSON-RPC authentication](https://api.truenas.com/v25.10/api_methods_auth.login_with_api_key.html) and one filtered `pool.dataset.query` per dataset, up to 100. Only names and matching standard mountpoints are exported. No recursion, share enumeration, file access, writes or automatic sync. Unavailable, custom-mounted and locked datasets can stop the run. Fixture-tested only. For a separately approved local read-only mount see [file metadata](../files/README.md).
+
+### HTTP adapters
+
 Node 26, no install. From the repository root run `node --test tools/connectors/*.test.ts` for synthetic contracts, including a standalone extension subprocess. No live account or deployed version has been tested.
 
 Run `node tools/connectors/cli.ts github personal` replacing `github` and `personal` with the connector and a unique stable account alias (letters, digits, underscore or hyphen). Supply only the corresponding credential through a secret manager as an environment variable, never an argument. Use a separate process and ingestion workspace per owner. Keep aliases distinct across servers. Output is sensitive: pipe only to an authorized sink. Use shell `set -o pipefail` and check exit status. A nonzero exit can follow partial output; retry the snapshot, never infer deletion from missing rows.

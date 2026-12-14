@@ -16,6 +16,10 @@ Without `--apply`, backup/update check configuration only; restore performs a fu
 
 Restores refuse existing destinations. Verify the recovered image pin, ownership, settings and attachments before use. Set data ownership for the web UID, supply matching Compose files and test with isolated networking and disconnected integrations. Rebuild external search indexes. During cutover stop writes, preserve the failed directory and reconcile later writes before switching. Never downgrade a migrated database in place.
 
+## Portable evidence
+
+From this directory, use `python3 export.py /srv/atlas-drill/data/db.db OWNER_ID /srv/private/atlas-export` with a verified isolated restore and the exact internal user ID. The parent must exist and be private. The new directory contains plaintext JSONL captures, evidence and chat messages for this owner and a manifest with row counts and SHA-256 checksums. Protect it like the live database. This export excludes attachments, legacy bookmarks, secrets and settings. Keep the encrypted backup for full recovery.
+
 ## Optional stable updates
 
 ```sh
