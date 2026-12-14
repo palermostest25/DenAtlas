@@ -1,3 +1,34 @@
+# DenAtlas · developer beta
+
+Self-hosted capture and local knowledge search, built on Karakeep. This fork is **not** a production release. [Qualification and limitations](docs/status.md) · [Architecture](docs/architecture.md) · [Operations](deploy/INSTALL.md) · [Recovery](deploy/MAINTENANCE.md) · [Desktop](apps/desktop/README.md).
+
+Get the [beta builds](https://github.com/palermostest25/DenAtlas/releases/tag/v0.1.0-beta.1), [screenshots](https://github.com/palermostest25/DenAtlas/releases/download/v0.1.0-beta.1/DenAtlas-screenshots.zip) and [client guide](docs/clients.md). In a new directory on a trusted Linux host run
+
+```sh
+set -eu
+url=https://github.com/palermostest25/DenAtlas/releases/download/v0.1.0-beta.1
+curl -fLO "$url/DenAtlas-install.tar.gz"
+curl -fLO "$url/SHA256SUMS"
+grep '  DenAtlas-install.tar.gz$' SHA256SUMS | sha256sum -c -
+tar xzf DenAtlas-install.tar.gz
+cd deploy
+./denatlas install ghcr.io/palermostest25/denatlas@sha256:1543b40ae2b54e051ec91dce55e13788bac6fff8932d60987ab93206d427414a
+```
+
+Create the first account at `http://localhost:8080` and immediately run `./denatlas lock`. Review [setup and isolation requirements](deploy/INSTALL.md) before proxying. No AI token is required. Use Capture on Home, one link per line, with optional context and `Todo:` proposals. Ctrl/Cmd+K focuses recall. Expand evidence to inspect original observations. Bookmark capture and Atlas capture remain distinct; existing bookmarks are included by literal matching.
+
+### Data and integrations
+
+Open the assistant from the dashboard header for private, persistent, evidence-based recall. Local results work without a provider. For optional summaries set `DENATLAS_MODEL_BASE` (trusted HTTPS OpenAI-compatible base including any version path), `DENATLAS_MODEL` and `DENATLAS_MODEL_KEY` in the restricted deployment environment and recreate web with `docker compose up -d --wait`. Opting in sends the question and selected manual evidence including context and dates to that provider. Verify answers against sources. Never enter secrets. The detector is heuristic and the live database is plaintext. Remote calls were tested with simulated responses only.
+
+- [Read-only connectors and task approval](tools/connectors/README.md) · [approved local file roots](tools/files/README.md). Run source CLIs with Node 26. Write a private JSONL spool, review it, then run `node tools/import-atlas.mjs < approved.jsonl` with `DENATLAS_ORIGIN` (canonical HTTPS) and `DENATLAS_API_KEY` (`atlas:readwrite`) supplied by a secret manager. Imports are manual; identical lines replay safely. Imported filenames remain searchable even if their source ACL changes. Do not import sensitive or dynamically shared paths.
+- `/api/atlas` uses browser sessions or upstream bearer keys. `GET ?q=words` requires `atlas:read`; add `bookmarks:read` for legacy records. `GET ?history=ENTITY_ID` reads up to 50 original observations. `POST` JSON `{ "requestId": "<fresh UUID>", "text": "...", "why": "..." }` returns a receipt. Use optional `account` to separate identities sharing a URL. `DELETE` JSON `{ "receiptId": "..." }` undoes one entire batch. Both require `atlas:readwrite`. Never put credentials in captures or query strings.
+- MCP: build this checkout with `pnpm install --frozen-lockfile` and `pnpm build --filter=@karakeep/mcp`. Point the stdio client at `node apps/mcp/dist/index.js`. Set `KARAKEEP_API_ADDR` to your HTTPS origin, `KARAKEEP_API_KEY` to an **Atlas read-only** key, and `DENATLAS_MCP_RECALL=true` to enable `search_knowledge`. The model client can read matching private content. Only enable it for a trusted client and approved data. Do not give it a full-access key.
+
+### Attribution
+
+DenAtlas modifies Karakeep under the repository's AGPL-3.0 terms. Provide users [corresponding source](https://github.com/palermostest25/DenAtlas) including your deployment modifications. The following README describes upstream Karakeep, **not** the DenAtlas support matrix.
+
 <div align="center">
     <a href="https://github.com/karakeep-app/karakeep/actions/workflows/ci.yml">
         <img alt="GitHub Actions Workflow Status" src="https://img.shields.io/github/actions/workflow/status/karakeep-app/karakeep/ci.yml" />
