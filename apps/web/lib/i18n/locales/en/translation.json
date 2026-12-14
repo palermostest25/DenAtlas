@@ -1,4 +1,29 @@
 {
+  "atlas": {
+    "search": "Find something you already have…",
+    "capture": "Capture",
+    "prompt": "Paste links, notes or a mix of both…",
+    "why": "Why save this? (optional)",
+    "recent": "Recent captures",
+    "results": "Search results",
+    "sources": "All sources",
+    "loading": "Searching your atlas…",
+    "empty": "Capture a link or note to find it here later.",
+    "no_matches": "No matches. Try fewer words or part of a URL.",
+    "load_error": "Couldn’t load your atlas. Check your connection and try again.",
+    "save_error": "Couldn’t confirm the save. Retry without editing to avoid duplicates.",
+    "undo_error": "Couldn’t undo this capture. Try again.",
+    "pending": "Unconfirmed capture restored. Retry to confirm the save.",
+    "saved_one": "Saved {{count}} record",
+    "saved_other": "Saved {{count}} records",
+    "undone": "Capture undone",
+    "tasks": "Suggested tasks · not sent",
+    "evidence": "Show original text",
+    "observations_one": "{{count}} observation",
+    "observations_other": "{{count}} observations",
+    "more": "Show more",
+    "copy_error": "Copy failed. Select the text instead."
+  },
   "common": {
     "default": "Default",
     "id": "ID",
@@ -512,6 +537,10 @@
           "description": "Choose the resource types this key can access."
         },
         "resources": {
+          "atlas": {
+            "label": "DenAtlas knowledge",
+            "description": "Search private captures and import history. Write access allows capture and undo."
+          },
           "assets": {
             "label": "Attachments",
             "description": "Access attachments and other stored bookmark content."

@@ -1,0 +1,249 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useTranslation } from "@/lib/i18n/client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Compass,
+  Copy,
+  ExternalLink,
+  FileText,
+  Link2,
+  Search,
+} from "lucide-react";
+import { useHotkeys } from "react-hotkeys-hook";
+
+import { useDebounce } from "@karakeep/shared-react/hooks/use-debounce";
+
+import AtlasCapture from "./AtlasCapture";
+
+interface AtlasRecord {
+  id: string;
+  title: string;
+  url: string | null;
+  text: string;
+  source: string;
+  createdAt: string;
+  why: string | null;
+  observations: number;
+}
+
+function Result({ record }: { record: AtlasRecord }) {
+  const { t } = useTranslation();
+  const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
+  const url =
+    record.url && /^https?:\/\//i.test(record.url) ? record.url : null;
+  const Icon = url ? Link2 : FileText;
+  const date = new Date(record.createdAt);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url ?? record.text);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+  }
+
+  return (
+    <li className="flex items-start gap-3 py-3 text-sm">
+      <Icon
+        aria-hidden
+        className="mt-1 size-4 shrink-0 text-muted-foreground"
+      />
+      <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
+        <h3 className="font-medium" dir="auto">
+          {url ? (
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:underline"
+            >
+              {record.title || url}{" "}
+              <ExternalLink aria-hidden className="inline size-3.5" />
+            </a>
+          ) : (
+            record.title || t("common.note")
+          )}
+        </h3>
+        {record.why && (
+          <p dir="auto" className="border-s-2 border-teal-500 ps-2">
+            {record.why}
+          </p>
+        )}
+        {url && url !== record.title && (
+          <p className="truncate text-muted-foreground">{url}</p>
+        )}
+        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+          <span>{record.source}</span>
+          <time dateTime={record.createdAt} title={date.toLocaleString()}>
+            {date.toLocaleDateString(undefined, { dateStyle: "medium" })}
+          </time>
+          <span>{t("atlas.observations", { count: record.observations })}</span>
+        </div>
+        {record.text && record.text !== url && record.text !== record.title && (
+          <details>
+            <summary className="cursor-pointer py-1 text-xs font-medium">
+              {t("atlas.evidence")}
+            </summary>
+            <p
+              dir="auto"
+              className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3"
+            >
+              {record.text}
+            </p>
+          </details>
+        )}
+        <span role="status" className="text-xs text-muted-foreground">
+          {copyStatus === "copied" && t("actions.copied")}
+          {copyStatus === "failed" && t("atlas.copy_error")}
+        </span>
+      </div>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={`${t("actions.copy")}: ${record.title}`}
+        onClick={copy}
+        onBlur={() => setCopyStatus(undefined)}
+      >
+        <Copy aria-hidden className="size-4" />
+      </Button>
+    </li>
+  );
+}
+
+export default function AtlasHome({ userId }: { userId: string }) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const search = useRef<HTMLInputElement>(null);
+  const [term, setTerm] = useState("");
+  const [source, setSource] = useState("");
+  const [limit, setLimit] = useState(4);
+  const query = useDebounce(term.trim(), 250);
+  const {
+    data = [],
+    isPending,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ["atlas", userId, query],
+    queryFn: async ({ signal }): Promise<AtlasRecord[]> => {
+      const response = await fetch(
+        `/api/atlas?q=${encodeURIComponent(query)}`,
+        { signal, cache: "no-store" },
+      );
+      if (!response.ok) throw new Error(response.statusText);
+      return (await response.json()).records;
+    },
+    retry: false,
+    networkMode: "always",
+    gcTime: 0,
+  });
+  const loading = isPending || term.trim() !== query;
+  const sources = [...new Set(data.map((record) => record.source))];
+  const selected = sources.includes(source) ? source : "";
+  const results = selected
+    ? data.filter((record) => record.source === selected)
+    : data;
+
+  useHotkeys("mod+k", () => search.current?.select(), { preventDefault: true });
+
+  function changeTerm(value: string) {
+    setTerm(value);
+    setSource("");
+    setLimit(value.trim() ? 10 : 4);
+  }
+
+  return (
+    <section className="space-y-4 border-b pb-4" aria-labelledby="atlas-title">
+      <h1
+        id="atlas-title"
+        className="flex items-center gap-2 text-xl font-semibold tracking-tight"
+      >
+        <Compass
+          aria-hidden
+          className="size-6 text-teal-700 dark:text-teal-400"
+        />{" "}
+        DenAtlas
+      </h1>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+        <Input
+          ref={search}
+          type="search"
+          className="h-11 rounded-lg sm:pe-16 md:text-base"
+          placeholder={t("atlas.search")}
+          aria-label={t("atlas.search")}
+          aria-keyshortcuts="Control+k Meta+k"
+          value={term}
+          onChange={(event) => changeTerm(event.target.value)}
+          startIcon={
+            <Search aria-hidden className="size-4 text-muted-foreground" />
+          }
+          endIcon={
+            <kbd className="pointer-events-none hidden text-xs text-muted-foreground sm:inline">
+              ⌘ / Ctrl K
+            </kbd>
+          }
+        />
+        <AtlasCapture
+          userId={userId}
+          onChange={() => {
+            changeTerm("");
+            void client.invalidateQueries({ queryKey: ["atlas", userId] });
+          }}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">
+          {query ? t("atlas.results") : t("atlas.recent")}
+        </h2>
+        {sources.length > 1 && (
+          <select
+            className="max-w-[50%] rounded-md border bg-background p-2 text-xs"
+            aria-label={t("common.source")}
+            value={selected}
+            onChange={(event) => setSource(event.target.value)}
+          >
+            <option value="">{t("atlas.sources")}</option>
+            {sources.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div role="status" className="text-sm text-muted-foreground empty:hidden">
+        {loading ? (
+          t("atlas.loading")
+        ) : isError ? (
+          <>
+            {t("atlas.load_error")}{" "}
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              {t("actions.retry")}
+            </Button>
+          </>
+        ) : (
+          !results.length && (query ? t("atlas.no_matches") : t("atlas.empty"))
+        )}
+      </div>
+      {!loading && results.length > 0 && (
+        <ul className="divide-y border-t">
+          {results.slice(0, limit).map((record) => (
+            <Result key={record.id} record={record} />
+          ))}
+        </ul>
+      )}
+      {!loading && results.length > limit && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setLimit(limit + 10)}
+        >
+          {t("atlas.more")}
+        </Button>
+      )}
+    </section>
+  );
+}

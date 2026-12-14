@@ -24,6 +24,7 @@ export const SCOPE_GROUPS = [
 export type ScopeGroup = (typeof SCOPE_GROUPS)[number];
 
 const RESOURCE_GROUPS: Record<ZApiKeyScopeResource, ScopeGroup> = {
+  atlas: "content",
   bookmarks: "content",
   lists: "content",
   tags: "content",
@@ -51,6 +52,11 @@ export interface ScopeOption {
 }
 
 const RESOURCE_TRANSLATION_KEYS = {
+  atlas: {
+    labelKey: "settings.api_keys.scopes.resources.atlas.label",
+    descriptionKey: "settings.api_keys.scopes.resources.atlas.description",
+    hidden: false,
+  },
   assets: {
     labelKey: "settings.api_keys.scopes.resources.assets.label",
     descriptionKey: "settings.api_keys.scopes.resources.assets.description",

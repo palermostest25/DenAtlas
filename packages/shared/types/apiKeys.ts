@@ -3,6 +3,7 @@ import { z } from "zod";
 export const API_KEY_FULL_ACCESS_SCOPE = "fullaccess";
 
 export const API_KEY_SCOPE_RESOURCES = [
+  "atlas",
   "assets",
   "backups",
   "bookmarks",
