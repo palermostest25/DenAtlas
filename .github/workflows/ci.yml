@@ -72,7 +72,7 @@ jobs:
   tests:
     # Playwright 1.59 can't install Chromium on Ubuntu 26.04, which
     # ubuntu-latest now points to.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4.3.1
         with:
@@ -173,6 +173,16 @@ jobs:
           --filter=@karakeep/shared-server
           --filter=@karakeep/mcp
           --filter=@karakeep/mobile
+
+      - name: DenAtlas contracts, migration, recall and recovery
+        run: |
+          node --test tools/atlas.test.mjs tools/connectors/*.test.ts
+          python3 -B tools/files/test_index.py
+          python3 -m venv "$RUNNER_TEMP/atlas"
+          source "$RUNNER_TEMP/atlas/bin/activate"
+          pip install -r apps/desktop/requirements.txt
+          (cd deploy && python -B -m unittest)
+          (cd apps/desktop && python -B -m unittest)
 
       - name: Wait for Playwright and the E2E images
         wait: [playwright, e2e-web-image, e2e-pulled-images]

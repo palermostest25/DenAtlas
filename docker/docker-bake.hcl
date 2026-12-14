@@ -59,6 +59,16 @@ target "_common" {
   }
 }
 
+target "denatlas" {
+  inherits = ["_common"]
+  target = "aio"
+  tags = ["ghcr.io/palermostest25/denatlas:sha-${SERVER_VERSION}-${ARCH}"]
+  labels = {
+    "org.opencontainers.image.source" = "https://github.com/palermostest25/DenAtlas"
+    "org.opencontainers.image.revision" = SERVER_VERSION
+  }
+}
+
 target "web" {
   inherits   = ["_common"]
   target     = "web"
