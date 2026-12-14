@@ -25,7 +25,13 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          if [ "$RUNNER_OS" = macOS ]; then
+          if [ "$RUNNER_OS" = macOS ] && [ "$RUNNER_ARCH" = X64 ]; then
+            pkg="$RUNNER_TEMP/python.pkg"
+            curl --fail --silent --show-error --location https://www.python.org/ftp/python/3.13.7/python-3.13.7-macos11.pkg -o "$pkg"
+            pkgutil --check-signature "$pkg" | grep -F 'Developer ID Installer: Python Software Foundation (DJ3H93M7VJ)'
+            sudo installer -pkg "$pkg" -target /
+            /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13 -m venv .venv
+          elif [ "$RUNNER_OS" = macOS ]; then
             brew install python-tk@3.13
             "$(brew --prefix python@3.13)/bin/python3.13" -m venv .venv
           else
