@@ -1,4 +1,24 @@
 {
+  "atlas": {
+    "open": "DenAtlas · Search and capture",
+    "search": "Search your knowledge",
+    "new": "New capture",
+    "note": "Paste links, notes or a conversation",
+    "why": "Why save this? (optional)",
+    "save": "Save to DenAtlas",
+    "saved_one": "Saved {{count}} record",
+    "saved_other": "Saved {{count}} records",
+    "proposal": "Proposed task: {{task}}",
+    "pending": "Capture stored on this device. Retry to confirm it was saved.",
+    "unknown": "Why saved is unknown",
+    "reason": "Why: {{why}}",
+    "observations_one": "{{count}} observation",
+    "observations_other": "{{count}} observations",
+    "empty": "No records found. Try another search or save a note.",
+    "failed": "Could not reach DenAtlas. Check your connection and server version.",
+    "storage": "Could not access secure storage. Check available space or try a shorter note.",
+    "link_error": "Could not open this link."
+  },
   "actions": {
     "retry": "Retry",
     "done": "Done",

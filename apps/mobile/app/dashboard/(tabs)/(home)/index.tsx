@@ -5,6 +5,8 @@ import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
 import { router, Stack } from "expo-router";
 import { AppIcon } from "@/components/ui/AppIcon";
+import { Button } from "@/components/ui/Button";
+import { Text } from "@/components/ui/Text";
 import BookmarkListHeader from "@/components/bookmarks/BookmarkListHeader";
 import UpdatingBookmarkList from "@/components/bookmarks/UpdatingBookmarkList";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
@@ -249,6 +251,13 @@ export default function Home() {
         header={
           <>
             <ConnectionBanner />
+            <Button
+              className="mx-4 my-2 min-h-12"
+              variant="tonal"
+              onPress={() => router.push("/dashboard/atlas")}
+            >
+              <Text>{t("atlas.open")}</Text>
+            </Button>
             <ShareSheetTip />
           </>
         }
