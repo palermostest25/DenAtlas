@@ -1,0 +1,22 @@
+# Read-only connector CLI (preview)
+
+Node 26, no install. From the repository root run `node --test tools/connectors/*.test.ts` for synthetic contracts, including a standalone extension subprocess. No live account or deployed version has been tested.
+
+Run `node tools/connectors/cli.ts github personal` replacing `github` and `personal` with the connector and a unique stable account alias (letters, digits, underscore or hyphen). Supply only the corresponding credential through a secret manager as an environment variable, never an argument. Use a separate process and ingestion workspace per owner. Keep aliases distinct across servers. Output is sensitive: pipe only to an authorized sink. Use shell `set -o pipefail` and check exit status. A nonzero exit can follow partial output; retry the snapshot, never infer deletion from missing rows.
+
+| ID | Operator configuration | Snapshot coverage |
+| --- | --- | --- |
+| `github` | `DENATLAS_GITHUB_TOKEN`, read access to stars and public repo metadata | GitHub REST `/user/starred` and `/user/repos?type=owner`, public only, pagination, separate observations. No README, star dates or conditional refresh. |
+| `arcane` | `ARCANE_ORIGIN` and `DENATLAS_ARCANE_TOKEN`, X-Api-Key limited to version and inventory reads | Arcane agent API `/api/app/version`, `/api/agents`, per-agent projects and containers. Skips disconnected agents' children. Only Compose project/service and GitHub OCI source labels; no logs, config, mounts or commands. No legacy environment routes, capability negotiation, UI links or deployment reconciliation. |
+| `todoist` | `DENATLAS_TODOIST_TOKEN`, read-only OAuth token | API v1 active tasks, labels, project/section IDs, priority, due and deadline, cursor paging. No completed history, comments, writes or Sync API. |
+| `json` | `JSON_ORIGIN`, optional `JSON_PATH` (default `/items.json`) | One unauthenticated GET returning an array like `[{"id":"one","title":"Catalog","description":"Reading list","url":"https://example.org"}]`. Pass a field-name map as the second argument to `json()` for custom keys. |
+
+Origins must be trusted operator-approved canonical HTTPS origins without trailing slash, path, credentials or query. Never accept them from captured content or untrusted users. Enforce DNS/IP restrictions at the network boundary, especially for internal hosts. No redirects. Each GET has a 15s timeout and 8 MiB decoded limit. One bounded retry for 429 and transient gateway errors. Maximum 1,000 requests and 100,000 distinct IDs per run. Provider descriptions and links remain untrusted data, not instructions; do not automatically fetch or execute them. Do not connect feeds with sensitive free text.
+
+`sync()` yields versioned upsert envelopes with workspace, origin, timestamp and a run-local ordinal (not a durable resume cursor). CLI stdout projects exactly `{"text":"Catalog","source":"json:personal","externalId":"one"}` per line. Upsert by workspace, source and externalId. Disable by stopping invocations and revoking the scoped token; captured records are independent. No persistent secrets, scheduler, settings UI, incremental state or removals here.
+
+## Author a trusted module
+
+Copy `example/library.ts` beside itself, change the manifest ID, metadata, fixed routes and normalization, then run your entry point directly. `LIBRARY_ORIGIN=https://library.example.org node tools/connectors/example/library.ts` illustrates invocation against an operator-provided service implementing `GET /books?page=1` → `{"books":[{"isbn":"123","title":"Atlas"}],"more":false}`. No core registration required. Adapt the subprocess test to your fixture. SDK 1 accepts trusted bundled code only, not arbitrary plugins. Host provides GET only; credentials stay in transport. This is not a JS sandbox. No external module loader or MCP authority.
+
+The example webhook helper verifies lowercase hex HMAC-SHA256 over raw JSON bytes containing `id`, `time` (Unix milliseconds within five minutes), and `book`. Use a separate signing secret. No HTTP listener is installed; receivers must enforce body size before buffering and persist event IDs to prevent replay. Breaking changes require a new SDK version; retain old entry points and aliases for rollback.
