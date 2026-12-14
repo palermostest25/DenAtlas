@@ -55,6 +55,7 @@ function useFocusSearchOnKeyPress(
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.code === "KeyK") {
+        if (document.getElementById("atlas-recall")) return;
         e.preventDefault();
         inputRef.current.focus();
         // Move the cursor to the end of the input field, so you can continue typing

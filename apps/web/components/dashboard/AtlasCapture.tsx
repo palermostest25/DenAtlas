@@ -120,7 +120,7 @@ export default function AtlasCapture({
   return (
     <>
       <Button
-        className="h-11 gap-2 rounded-lg"
+        className="h-11 gap-2 rounded-xl bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-400 dark:text-teal-950 dark:hover:bg-teal-300 sm:h-12"
         aria-expanded={open}
         aria-label={open ? t("actions.close") : t("atlas.capture")}
         disabled={busy}

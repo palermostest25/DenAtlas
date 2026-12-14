@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { capture, history, recall, undo } from "../packages/db/atlas.ts";
+import {
+  clearConversation,
+  conversation,
+  rememberTurn,
+} from "../packages/db/assistant.ts";
 
 const migrations = JSON.parse(
   readFileSync("packages/db/drizzle/meta/_journal.json"),
@@ -79,6 +84,25 @@ test("mixed receipt, raw evidence, task proposal, retry, isolation, undo", () =>
   assert.deepEqual(recall(db, "one", ""), []);
   assert.equal(
     db.prepare("SELECT count(*) total FROM atlasIndex").get().total,
+    0,
+  );
+});
+test("conversation persistence, isolation and deletion", () => {
+  const db = fixture();
+  const turn = {
+    question: "DJ backup",
+    citations: [],
+    answer: null,
+    model: null,
+  };
+  rememberTurn(db, "one", turn);
+  clearConversation(db, "two");
+  assert.deepEqual(conversation(db, "two"), []);
+  assert.deepEqual(conversation(db, "one"), [turn]);
+  clearConversation(db, "one");
+  assert.deepEqual(conversation(db, "one"), []);
+  assert.equal(
+    db.prepare("SELECT count(*) total FROM chatMessages").get().total,
     0,
   );
 });

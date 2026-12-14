@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/lib/i18n/client";
@@ -118,13 +119,15 @@ function Result({ record }: { record: AtlasRecord }) {
   }
 
   return (
-    <li className="flex items-start gap-3 py-3 text-sm">
-      <Icon
-        aria-hidden
-        className="mt-1 size-4 shrink-0 text-muted-foreground"
-      />
+    <li className="flex items-start gap-3 px-3 py-4 text-sm sm:px-5">
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+        <Icon aria-hidden className="size-[18px]" />
+      </span>
       <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-        <h3 className="font-medium" dir="auto">
+        <h3
+          className="text-base font-semibold leading-snug tracking-tight"
+          dir="auto"
+        >
           {url ? (
             <a
               href={url}
@@ -135,6 +138,13 @@ function Result({ record }: { record: AtlasRecord }) {
               {record.title || url}{" "}
               <ExternalLink aria-hidden className="inline size-3.5" />
             </a>
+          ) : !record.receiptId ? (
+            <Link
+              className="hover:underline"
+              href={`/dashboard/preview/${record.id}`}
+            >
+              {record.title}
+            </Link>
           ) : (
             record.title || t("common.note")
           )}
@@ -147,15 +157,20 @@ function Result({ record }: { record: AtlasRecord }) {
         {url && url !== record.title && (
           <p className="truncate text-muted-foreground">{url}</p>
         )}
-        <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{record.source}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground">
+          <span className="rounded-md bg-muted px-2 py-0.5 font-medium">
+            {record.source}
+          </span>
           <time dateTime={record.createdAt} title={date.toLocaleString()}>
             {date.toLocaleDateString(undefined, { dateStyle: "medium" })}
           </time>
           <span>{t("atlas.observations", { count: record.observations })}</span>
         </div>
         <Evidence record={record} />
-        <span role="status" className="text-xs text-muted-foreground">
+        <span
+          role="status"
+          className="text-xs text-muted-foreground empty:hidden"
+        >
           {copyStatus === "copied" && t("actions.copied")}
           {copyStatus === "failed" && t("atlas.copy_error")}
         </span>
@@ -207,7 +222,14 @@ export default function AtlasHome({ userId }: { userId: string }) {
     ? data.filter((record) => record.source === selected)
     : data;
 
-  useHotkeys("mod+k", () => search.current?.select(), { preventDefault: true });
+  useHotkeys(
+    "mod+k",
+    () => {
+      search.current?.focus();
+      search.current?.select();
+    },
+    { preventDefault: true, enableOnFormTags: ["INPUT"] },
+  );
 
   function changeTerm(value: string) {
     setTerm(value);
@@ -216,46 +238,49 @@ export default function AtlasHome({ userId }: { userId: string }) {
   }
 
   return (
-    <section className="space-y-4 border-b pb-4" aria-labelledby="atlas-title">
-      <h1
-        id="atlas-title"
-        className="flex items-center gap-2 text-xl font-semibold tracking-tight"
-      >
-        <Compass
-          aria-hidden
-          className="size-6 text-teal-700 dark:text-teal-400"
-        />{" "}
-        DenAtlas
-      </h1>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
-        <Input
-          ref={search}
-          type="search"
-          className="h-11 rounded-lg sm:pe-16 md:text-base"
-          placeholder={t("atlas.search")}
-          aria-label={t("atlas.search")}
-          aria-keyshortcuts="Control+k Meta+k"
-          value={term}
-          onChange={(event) => changeTerm(event.target.value)}
-          startIcon={
-            <Search aria-hidden className="size-4 text-muted-foreground" />
-          }
-          endIcon={
-            <kbd className="pointer-events-none hidden text-xs text-muted-foreground sm:inline">
-              ⌘ / Ctrl K
-            </kbd>
-          }
-        />
-        <AtlasCapture
-          userId={userId}
-          onChange={() => {
-            changeTerm("");
-            void client.invalidateQueries({ queryKey: ["atlas", userId] });
-          }}
-        />
+    <section className="space-y-4 pb-2" aria-label="DenAtlas">
+      <div className="space-y-4 rounded-2xl border border-teal-700/15 bg-gradient-to-br from-teal-50 via-background to-background p-4 dark:from-teal-950/50 sm:p-6">
+        <h1
+          id="atlas-title"
+          className="flex items-center gap-2 text-2xl font-semibold tracking-tight"
+        >
+          <Compass
+            aria-hidden
+            className="size-6 text-teal-700 dark:text-teal-400"
+          />{" "}
+          {t("atlas.heading")}
+        </h1>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+          <Input
+            id="atlas-recall"
+            ref={search}
+            type="search"
+            className="h-12 rounded-xl bg-background shadow-sm sm:pe-24 md:text-base"
+            placeholder={t("atlas.search")}
+            aria-label={t("atlas.search")}
+            aria-keyshortcuts="Control+k Meta+k"
+            value={term}
+            onChange={(event) => changeTerm(event.target.value)}
+            startIcon={
+              <Search aria-hidden className="size-4 text-muted-foreground" />
+            }
+            endIcon={
+              <kbd className="pointer-events-none hidden text-xs text-muted-foreground sm:inline">
+                ⌘ / Ctrl K
+              </kbd>
+            }
+          />
+          <AtlasCapture
+            userId={userId}
+            onChange={() => {
+              changeTerm("");
+              void client.invalidateQueries({ queryKey: ["atlas", userId] });
+            }}
+          />
+        </div>
       </div>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">
+        <h2 className="text-base font-semibold tracking-tight">
           {query ? t("atlas.results") : t("atlas.recent")}
         </h2>
         {sources.length > 1 && (
@@ -287,7 +312,7 @@ export default function AtlasHome({ userId }: { userId: string }) {
         )}
       </div>
       {!loading && results.length > 0 && (
-        <ul className="divide-y border-t">
+        <ul className="divide-y overflow-hidden rounded-2xl border bg-background shadow-sm">
           {results.slice(0, limit).map((record) => (
             <Result key={record.id} record={record} />
           ))}

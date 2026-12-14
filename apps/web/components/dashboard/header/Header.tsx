@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import GlobalActions from "@/components/dashboard/GlobalActions";
+import AtlasAssistant from "@/components/dashboard/AtlasAssistant";
 import ProfileOptions from "@/components/dashboard/header/ProfileOptions";
 import { SearchInput } from "@/components/dashboard/search/SearchInput";
 import KarakeepLogo from "@/components/KarakeepIcon";
@@ -24,6 +25,7 @@ export default async function Header() {
         <GlobalActions />
       </div>
       <div className="flex items-center">
+        <AtlasAssistant key={session.user.id} owner={session.user.id} />
         <ProfileOptions />
       </div>
     </header>

@@ -1,4 +1,5 @@
 import { createContextFromRequest } from "@/server/api/client";
+import { modelConfig, summarize } from "@/server/atlasAssistant";
 import { z } from "zod";
 
 import {
@@ -9,6 +10,11 @@ import {
   undo,
 } from "@karakeep/db/atlas";
 import serverConfig from "@karakeep/shared/config";
+import {
+  clearConversation,
+  conversation,
+  rememberTurn,
+} from "@karakeep/db/assistant";
 import { getReadOnlyModeError } from "@karakeep/shared/readOnlyMode";
 import { apiKeyScopesGrantScope } from "@karakeep/shared/types/apiKeys";
 
@@ -37,6 +43,9 @@ async function handle(request: Request) {
   )
     return reply({ error: "Sign in again." }, 401);
   const read = request.method === "GET";
+  const assistant = new URL(request.url).searchParams.has("conversation");
+  if (assistant && auth.type !== "session")
+    return reply({ error: "Session required." }, 403);
   if (
     auth.type === "apiKey" &&
     !apiKeyScopesGrantScope(
@@ -46,6 +55,13 @@ async function handle(request: Request) {
   )
     return reply({ error: "Missing DenAtlas permission." }, 403);
   if (read) {
+    if (assistant) {
+      const config = user.role === "admin" ? modelConfig() : null;
+      return reply({
+        turns: conversation(db.$client, user.id),
+        provider: config ? { host: config.host, model: config.model } : null,
+      });
+    }
     const entity = new URL(request.url).searchParams.get("history");
     if (entity) {
       if (!/^[a-f0-9]{64}$/.test(entity))
@@ -84,6 +100,54 @@ async function handle(request: Request) {
   }
   try {
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (assistant) {
+      if (request.method === "DELETE") {
+        z.strictObject({ confirm: z.literal(true) }).parse(body);
+        clearConversation(db.$client, user.id);
+        return reply({ ok: true });
+      }
+      const { question, selected } = z
+        .strictObject({
+          question: z.string().trim().min(1).max(512),
+          selected: z.array(z.string().max(128)).max(5).default([]),
+        })
+        .parse(body);
+      const matches = recall(db.$client, user.id, question).slice(0, 5);
+      const config = user.role === "admin" ? modelConfig() : null;
+      const chosen = selected.length
+        ? matches.filter(
+            (item) =>
+              selected.includes(item.receiptId + ":" + item.id) &&
+              item.receiptId &&
+              item.source === "Manual",
+          )
+        : matches;
+      if (selected.length && (!config || chosen.length !== selected.length))
+        return reply(
+          { error: "Review the current evidence before sharing." },
+          409,
+        );
+      const citations = chosen.map((item) => ({
+        id: item.receiptId ? item.receiptId + ":" + item.id : item.id,
+        title: item.title.slice(0, 120),
+        text: item.text.slice(0, 600),
+        why: item.why?.slice(0, 300) ?? null,
+        source: item.source,
+        url: item.url,
+        createdAt: item.createdAt,
+      }));
+      const answer = selected.length
+        ? await summarize(question, citations, request.signal)
+        : null;
+      const turn = {
+        question,
+        citations,
+        answer,
+        model: selected.length ? (config?.model ?? null) : null,
+      };
+      if (!request.signal.aborted) rememberTurn(db.$client, user.id, turn);
+      return reply(turn);
+    }
     if (request.method === "DELETE") {
       const { receiptId } = z.strictObject({ receiptId: z.uuid() }).parse(body);
       undo(db.$client, user.id, receiptId);
