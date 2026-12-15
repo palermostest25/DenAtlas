@@ -3,11 +3,12 @@ import {execFileSync} from "node:child_process";
 import {randomUUID} from "node:crypto";
 
 const origin="http://localhost:8080";
-const headers={Origin:origin,"Content-Type":"application/json"};
+// The container is replaced between requests. A session must survive on a fresh TCP connection.
+const headers={Origin:origin,"Content-Type":"application/json",Connection:"close"};
 const post=(path,value)=>fetch(origin+path,{method:"POST",headers,body:JSON.stringify(value)});
 const signup=()=>post("/api/auth/sign-up/email",{name:"Owner",email:randomUUID()+"@example.org",password:randomUUID()});
 const endpoint="/api/atlas/setup";
-assert.equal((await fetch(origin+endpoint)).status,403);
+assert.equal((await fetch(origin+endpoint,{headers})).status,403);
 const first=await signup();
 assert.ok(first.ok);
 assert.equal((await signup()).status,403);
