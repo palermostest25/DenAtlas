@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createContextFromRequest } from "@/server/api/client";
 import {
   buildEvidencePayload,
@@ -10,6 +11,11 @@ import {
   structureCapture,
   structureSingleEvidence,
 } from "@/server/atlasIngest";
+import {
+  librarianStatus,
+  startLibrarian,
+  stopLibrarian,
+} from "@/server/atlasLibrarian";
 import { route, sensitive } from "@/server/atlasModels";
 import { routing } from "@/server/atlasSetup";
 import { z } from "zod";
@@ -26,6 +32,7 @@ import {
   databaseCatalog,
   getEvidenceById,
   history,
+  normalizeTag,
   queryDatabase,
   receiptEntries,
   recall,
@@ -65,6 +72,62 @@ const VALID_SORTS = new Set([
   "title",
   "observations",
 ]);
+// Connected infrastructure and task sources stay out of AI answers unless the
+// owner picks the "all" scope. Personal bookmarks and notes are included.
+const INFRA_SOURCE =
+  /^(github|gitlab|gitea|arcane|truenas|homeassistant|paperless|json|todoist):/;
+
+const importItem = z.strictObject({
+  url: z.string().max(4000).optional(),
+  title: z.string().max(500).default(""),
+  notes: z.string().max(4000).optional(),
+  tags: z.array(z.string().max(80)).max(30).default([]),
+  folders: z.array(z.string().max(120)).max(12).default([]),
+  addedAt: z.number().optional(),
+});
+const importSchema = z.strictObject({
+  source: z.string().trim().min(1).max(40),
+  items: z.array(importItem).min(1).max(250),
+});
+
+// Browser root folders carry no meaning, so they never become tags.
+const GENERIC_FOLDERS = new Set([
+  "bookmarks",
+  "bookmarks-bar",
+  "bookmarks-toolbar",
+  "bookmarks-menu",
+  "bookmark-bar",
+  "other-bookmarks",
+  "mobile-bookmarks",
+  "favorites",
+  "favourites",
+  "favorites-bar",
+  "toolbar",
+  "menu",
+  "unfiled",
+  "imported",
+  "imported-from-firefox",
+  "imported-from-chrome",
+  "imported-from-safari",
+  "reading-list",
+  "unsorted",
+]);
+
+function importRequestId(parts: string[]) {
+  const h = createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+  return (
+    h.slice(0, 8) +
+    "-" +
+    h.slice(8, 12) +
+    "-8" +
+    h.slice(13, 16) +
+    "-a" +
+    h.slice(17, 20) +
+    "-" +
+    h.slice(20, 32)
+  );
+}
+
 const VALID_STATUSES = new Set(["raw", "indexed", "edited", "local", "failed"]);
 
 function reply(body: unknown, status = 200) {
@@ -112,8 +175,12 @@ async function handle(request: Request) {
   const home = url.searchParams.has("ask");
   const organizeAction = url.searchParams.has("organize");
   const wantCatalog = url.searchParams.has("catalog");
+  const librarian = url.searchParams.has("librarian");
+  const importAction = url.searchParams.has("import");
+  if (importAction && auth.type !== "session")
+    return reply({ error: "Session required." }, 403);
   if (
-    (home || organizeAction) &&
+    (home || organizeAction || librarian) &&
     (auth.type !== "session" || user.role !== "admin")
   )
     return reply({}, 403);
@@ -145,6 +212,13 @@ async function handle(request: Request) {
         expand: prefs.expand,
         schemaPlanning: prefs.schemaPlanning,
         compactContext: prefs.compactContext,
+      });
+    }
+    if (librarian) {
+      const { targets } = routing(user.id);
+      return reply({
+        ...librarianStatus(db.$client, user.id),
+        hasModels: !!targets.length,
       });
     }
     if (wantCatalog) {
@@ -235,7 +309,7 @@ async function handle(request: Request) {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > 160000) {
+    if (size > (importAction ? 2_000_000 : 160000)) {
       await reader.cancel();
       return reply({ error: "Payload too large." }, 413);
     }
@@ -261,6 +335,114 @@ async function handle(request: Request) {
       });
       if (!updated) return reply({ error: "Record not found." }, 404);
       return reply({ record: updated });
+    }
+
+    if (librarian) {
+      const { action } = z
+        .strictObject({ action: z.enum(["start", "stop", "tidy", "retry"]) })
+        .parse(body);
+      if (action === "stop") stopLibrarian(user.id);
+      else {
+        const { targets, prefs } = routing(user.id);
+        if (!targets.length)
+          return reply({ error: "Configure an AI model in Setup first." }, 409);
+        startLibrarian(
+          db.$client,
+          user.id,
+          targets,
+          prefs,
+          action === "start" ? "organize" : action,
+        );
+      }
+      return reply(librarianStatus(db.$client, user.id));
+    }
+
+    if (importAction) {
+      const parsed = importSchema.parse(body);
+      let added = 0;
+      let duplicates = 0;
+      let skipped = 0;
+      for (const item of parsed.items) {
+        const title = item.title.replace(/\s+/g, " ").trim().slice(0, 300);
+        let url: string | null = null;
+        if (item.url) {
+          try {
+            const candidate = new URL(item.url.trim());
+            if (
+              candidate.protocol === "http:" ||
+              candidate.protocol === "https:"
+            )
+              url = candidate.href;
+          } catch {
+            url = null;
+          }
+        }
+        const notes = item.notes?.trim() ?? "";
+        if ((item.url && !url) || (!url && !title && !notes)) {
+          skipped++;
+          continue;
+        }
+        const text = [url ? `${title} ${url}`.trim() : title, notes]
+          .filter(Boolean)
+          .join("\n");
+        const folders = item.folders.map((f) => f.trim()).filter(Boolean);
+        const why = folders.length
+          ? `${parsed.source} › ${folders.join(" › ")}`.slice(0, 2000)
+          : undefined;
+        const stamp = item.addedAt ?? 0;
+        const ms =
+          stamp > 1e14 ? stamp / 1000 : stamp > 1e11 ? stamp : stamp * 1000;
+        const addedAt =
+          ms > Date.UTC(1990, 0, 1) && ms < Date.now() + 86400000
+            ? new Date(ms)
+            : null;
+        try {
+          const result = capture(
+            db.$client,
+            user.id,
+            {
+              requestId: importRequestId([
+                parsed.source,
+                url ?? "",
+                title,
+                notes,
+              ]),
+              text,
+              why,
+              source: parsed.source,
+              externalId: url ?? undefined,
+            },
+            addedAt?.toISOString(),
+          );
+          if (!result.created) {
+            duplicates++;
+            continue;
+          }
+          added++;
+          const tags = [...item.tags, ...folders]
+            .map(normalizeTag)
+            .filter((tag) => tag && !GENERIC_FOLDERS.has(tag))
+            .slice(0, 8);
+          const entries = receiptEntries(db.$client, user.id, result.receiptId);
+          for (const entry of entries?.entries ?? [])
+            saveStructure(db.$client, user.id, entry.evidenceId, {
+              title: entry.title,
+              kind: entry.url ? "link" : "note",
+              tags,
+              status: "raw",
+              aiModel: null,
+            });
+        } catch {
+          skipped++;
+        }
+      }
+      const { targets, prefs } = routing(user.id);
+      const organizing =
+        added > 0 && user.role === "admin" && prefs.ingest && targets.length > 0
+          ? startLibrarian(db.$client, user.id, targets, prefs) ||
+            librarianStatus(db.$client, user.id).running
+          : false;
+      return reply({ added, duplicates, skipped, organizing });
     }
 
     if (organizeAction) {
@@ -428,7 +610,7 @@ async function handle(request: Request) {
           if (
             prefs.scope !== "all" &&
             item.receiptId &&
-            item.source !== "Manual"
+            INFRA_SOURCE.test(item.source)
           )
             continue;
           if (prefs.scope === "manual" && !item.receiptId) continue;

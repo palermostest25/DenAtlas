@@ -339,7 +339,7 @@ export function capture(
         );
     }
     db.exec("COMMIT");
-    return { receiptId, tasks, count: entries.size };
+    return { receiptId, tasks, count: entries.size, created: !previous };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -637,8 +637,14 @@ export function updateReceiptTasks(
   }
 }
 
-export function unindexedEvidence(db: Connection, owner: string, limit = 8) {
+export function unindexedEvidence(
+  db: Connection,
+  owner: string,
+  limit = 8,
+  includeFailed = true,
+) {
   const capped = Math.max(1, Math.min(25, Math.round(limit)));
+  const statuses = includeFailed ? "('raw','failed')" : "('raw')";
   return db
     .prepare(
       `SELECT e.evidenceId,e.receipt receiptId,e.entity,e.title,e.url,e.body,
@@ -646,7 +652,7 @@ export function unindexedEvidence(db: Connection, owner: string, limit = 8) {
        FROM atlasEvidence e
        JOIN atlasReceipts r ON r.id=e.receipt AND r.owner=e.owner
        LEFT JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
-       WHERE e.owner=? AND (rec.evidenceId IS NULL OR rec.status IN ('raw','failed'))
+       WHERE e.owner=? AND (rec.evidenceId IS NULL OR rec.status IN ${statuses})
        ORDER BY r.createdAt DESC, e.evidenceId DESC
        LIMIT ?`,
     )
@@ -1219,4 +1225,126 @@ export function history(db: Connection, owner: string, entity: string) {
     WHERE evidence.owner=? AND evidence.entity=? ORDER BY receipt.createdAt DESC, evidence.rowid DESC LIMIT 50`,
     )
     .all(owner, entity);
+}
+
+/** Structure already given to another observation of the same URL or note. */
+export function structuredTwin(
+  db: Connection,
+  owner: string,
+  entity: string,
+): StructureInput | null {
+  const row = db
+    .prepare(
+      `SELECT rec.kind,rec.title,rec.summary,rec.tagsJson,rec.factsJson,rec.keywords,rec.aiModel
+       FROM atlasEvidence e
+       JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
+       WHERE e.owner=? AND e.entity=? AND rec.status IN ('indexed','edited')
+       ORDER BY rec.updatedAt DESC LIMIT 1`,
+    )
+    .get(owner, entity) as
+    | {
+        kind: string;
+        title: string;
+        summary: string;
+        tagsJson: string;
+        factsJson: string;
+        keywords: string;
+        aiModel: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+  return {
+    kind: row.kind,
+    title: row.title,
+    summary: row.summary,
+    tags: JSON.parse(row.tagsJson) as string[],
+    facts: JSON.parse(row.factsJson) as Record<string, string>,
+    keywords: row.keywords,
+    status: "indexed",
+    aiModel: row.aiModel,
+  };
+}
+
+/** Rename or merge tags across one owner's records. Returns records changed. */
+export function renameTags(
+  db: Connection,
+  owner: string,
+  mapping: Record<string, string>,
+  now = new Date().toISOString(),
+) {
+  const merges = new Map<string, string>();
+  for (const [from, to] of Object.entries(mapping)) {
+    const a = normalizeTag(from);
+    const b = normalizeTag(to);
+    if (a && b && a !== b) merges.set(a, b);
+  }
+  if (!merges.size) return 0;
+  const affected = new Set<number>();
+  const find = db.prepare(
+    "SELECT evidenceId FROM atlasTags WHERE owner=? AND tag=?",
+  );
+  for (const from of merges.keys())
+    for (const row of find.all(owner, from) as { evidenceId: number }[])
+      affected.add(row.evidenceId);
+  const read = db.prepare(
+    `SELECT rec.kind,rec.title,rec.summary,rec.tagsJson,rec.factsJson,rec.keywords,rec.status,rec.aiModel,
+       e.title fallbackTitle,e.url
+     FROM atlasRecords rec JOIN atlasEvidence e ON e.evidenceId=rec.evidenceId AND e.owner=rec.owner
+     WHERE rec.owner=? AND rec.evidenceId=?`,
+  );
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const evidenceId of affected) {
+      const row = read.get(owner, evidenceId) as
+        | {
+            kind: string;
+            title: string;
+            summary: string;
+            tagsJson: string;
+            factsJson: string;
+            keywords: string;
+            status: AtlasStatus;
+            aiModel: string | null;
+            fallbackTitle: string;
+            url: string | null;
+          }
+        | undefined;
+      if (!row) continue;
+      const tags = (JSON.parse(row.tagsJson) as string[]).map(
+        (tag) => merges.get(tag) ?? tag,
+      );
+      writeStructureTx(
+        db,
+        owner,
+        evidenceId,
+        row.fallbackTitle,
+        !!row.url,
+        {
+          kind: row.kind,
+          title: row.title,
+          summary: row.summary,
+          tags,
+          facts: JSON.parse(row.factsJson) as Record<string, string>,
+          keywords: row.keywords,
+          status: row.status,
+          aiModel: row.aiModel,
+        },
+        now,
+      );
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return affected.size;
+}
+
+/** Put records the AI could not organise back in the queue. */
+export function requeueFailed(db: Connection, owner: string) {
+  return db
+    .prepare(
+      "UPDATE atlasRecords SET status='raw' WHERE owner=? AND status='failed'",
+    )
+    .run(owner).changes;
 }

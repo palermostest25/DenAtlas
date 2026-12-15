@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ import {
   LoaderCircle,
   Pencil,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Table2,
   X,
@@ -27,6 +28,8 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useDebounce } from "@karakeep/shared-react/hooks/use-debounce";
 
 import AtlasCapture from "./AtlasCapture";
+import AtlasImport from "./AtlasImport";
+import AtlasLibrarian from "./AtlasLibrarian";
 
 const KINDS = [
   "service",
@@ -558,9 +561,9 @@ export default function AtlasHome({
   const [sort, setSort] = useState("relevance");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [editingTableId, setEditingTableId] = useState<number | null>(null);
-  const [limit, setLimit] = useState(4);
+  const [limit, setLimit] = useState(20);
+  const [moreFilters, setMoreFilters] = useState(false);
   const [organizingId, setOrganizingId] = useState<number | null>(null);
-  const [batchBusy, setBatchBusy] = useState(false);
   const [dbNotice, setDbNotice] = useState("");
   const query = useDebounce(term.trim(), 250);
 
@@ -656,10 +659,11 @@ export default function AtlasHome({
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
 
-  function refreshAll() {
+  const refreshAll = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["atlas", userId] });
     void client.invalidateQueries({ queryKey: ["atlas-catalog", userId] });
-  }
+    void client.invalidateQueries({ queryKey: ["atlas-librarian", userId] });
+  }, [client, userId]);
 
   function cancel() {
     current.current?.abort();
@@ -701,7 +705,7 @@ export default function AtlasHome({
   }
 
   async function organizeOne(evidenceId: number) {
-    if (organizingId !== null || batchBusy) return;
+    if (organizingId !== null) return;
     setOrganizingId(evidenceId);
     setDbNotice("");
     try {
@@ -727,32 +731,6 @@ export default function AtlasHome({
     }
   }
 
-  async function organizeBatch() {
-    if (batchBusy || organizingId !== null) return;
-    setBatchBusy(true);
-    setDbNotice("");
-    try {
-      const res = await fetch("/api/atlas?organize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batch: true, limit: 5 }),
-      });
-      if (!res.ok) throw new Error();
-      const result = await res.json();
-      setDbNotice(
-        t("atlas.organize_done", {
-          indexed: result.indexed,
-          remaining: result.remaining,
-        }),
-      );
-      refreshAll();
-    } catch {
-      setDbNotice(t("atlas.organize_error"));
-    } finally {
-      setBatchBusy(false);
-    }
-  }
-
   function clearFilters() {
     cancel();
     setKind("");
@@ -763,6 +741,10 @@ export default function AtlasHome({
     setSort("relevance");
   }
 
+  const showFilterRow =
+    moreFilters ||
+    Boolean(tag || source || factKey || status) ||
+    sort !== "relevance";
   const loading = isPending || term.trim() !== query;
   const evidence = smart?.records ?? [];
   const combined = [
@@ -788,7 +770,7 @@ export default function AtlasHome({
   function changeTerm(value: string) {
     cancel();
     setTerm(value);
-    setLimit(value.trim() ? 10 : 4);
+    setLimit(20);
   }
 
   const selectCls =
@@ -817,7 +799,7 @@ export default function AtlasHome({
             </Link>
           )}
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-2">
           <Input
             id="atlas-recall"
             ref={search}
@@ -845,6 +827,7 @@ export default function AtlasHome({
               </kbd>
             }
           />
+          <AtlasImport admin={admin} onImported={refreshAll} />
           <AtlasCapture
             userId={userId}
             aiAvailable={canOrganize}
@@ -907,6 +890,7 @@ export default function AtlasHome({
             )}
           </div>
         )}
+        {admin && <AtlasLibrarian userId={userId} onProgress={refreshAll} />}
         {(working || smart) && (
           <article
             className="space-y-3 rounded-xl border border-teal-600/25 bg-background p-4 text-sm shadow-sm"
@@ -1038,23 +1022,6 @@ export default function AtlasHome({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canOrganize && catalog && catalog.rawCount > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
-                disabled={batchBusy || organizingId !== null}
-                onClick={() => void organizeBatch()}
-              >
-                {batchBusy ? (
-                  <LoaderCircle className="size-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="size-3.5 text-teal-700 dark:text-teal-400" />
-                )}
-                {t("atlas.organize_raw", { count: catalog.rawCount })}
-              </Button>
-            )}
             {(results.length > 0 || (catalog?.totalRecords ?? 0) > 0) && (
               <div
                 className="inline-flex rounded-lg border bg-background p-0.5 text-xs"
@@ -1084,25 +1051,38 @@ export default function AtlasHome({
         </div>
 
         {catalog && catalog.totalRecords > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {(catalog.kinds.length > 1 || kind) && (
-              <select
-                className={selectCls}
-                aria-label={t("atlas.record_kind")}
-                value={kind}
-                onChange={(e) => {
-                  cancel();
-                  setKind(e.target.value);
-                }}
-              >
-                <option value="">{t("atlas.all_types")}</option>
-                {catalog.kinds.map((k) => (
-                  <option key={k.name} value={k.name}>
-                    {k.name} ({k.count})
-                  </option>
-                ))}
-              </select>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[{ name: "", count: catalog.totalRecords }, ...catalog.kinds].map(
+              (k) => (
+                <button
+                  key={k.name || "all"}
+                  type="button"
+                  aria-pressed={kind === k.name}
+                  onClick={() => {
+                    cancel();
+                    setKind(k.name);
+                  }}
+                  className="rounded-full border bg-background px-3 py-1 text-xs font-medium capitalize text-muted-foreground hover:bg-muted aria-pressed:border-teal-700 aria-pressed:bg-teal-700 aria-pressed:text-white dark:aria-pressed:border-teal-500 dark:aria-pressed:bg-teal-600"
+                >
+                  {k.name ? k.name : t("atlas.all_types")}{" "}
+                  <span className="opacity-70">{k.count}</span>
+                </button>
+              ),
             )}
+            <button
+              type="button"
+              aria-expanded={showFilterRow}
+              onClick={() => setMoreFilters(!moreFilters)}
+              className="inline-flex items-center gap-1 rounded-full border border-dashed px-3 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <SlidersHorizontal className="size-3" />
+              {t("atlas.more_filters")}
+            </button>
+          </div>
+        )}
+
+        {catalog && catalog.totalRecords > 0 && showFilterRow && (
+          <div className="flex flex-wrap items-center gap-2">
             {(catalog.tags.length > 0 || tag) && (
               <select
                 className={selectCls}

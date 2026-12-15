@@ -6,9 +6,11 @@ import {
   publicSettings,
   resolveConnection,
   readSource,
+  routing,
   save,
   settings,
 } from "@/server/atlasSetup";
+import { startLibrarian } from "@/server/atlasLibrarian";
 import {
   models,
   modelConfig,
@@ -136,6 +138,9 @@ async function setup(request: Request) {
             requestId.slice(20, 32),
         });
       }
+      const { targets, prefs } = routing(user.id);
+      if (prefs.ingest && targets.length)
+        startLibrarian(db.$client, user.id, targets, prefs);
       return reply({ count: items.length });
     }
     save(user.id, body.name, body.action === "save" ? body.value : null);
