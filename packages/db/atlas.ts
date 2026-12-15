@@ -339,7 +339,7 @@ export function capture(
         );
     }
     db.exec("COMMIT");
-    return { receiptId, tasks, count: entries.size, created: !previous };
+    return { receiptId, tasks, count: entries.size };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;

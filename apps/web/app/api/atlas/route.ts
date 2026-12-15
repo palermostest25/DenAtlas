@@ -396,17 +396,28 @@ async function handle(request: Request) {
           ms > Date.UTC(1990, 0, 1) && ms < Date.now() + 86400000
             ? new Date(ms)
             : null;
+        const requestId = importRequestId([
+          parsed.source,
+          url ?? "",
+          title,
+          notes,
+        ]);
+        if (
+          db.$client
+            .prepare(
+              "SELECT 1 FROM atlasReceipts WHERE owner=? AND requestId=?",
+            )
+            .get(user.id, requestId)
+        ) {
+          duplicates++;
+          continue;
+        }
         try {
           const result = capture(
             db.$client,
             user.id,
             {
-              requestId: importRequestId([
-                parsed.source,
-                url ?? "",
-                title,
-                notes,
-              ]),
+              requestId,
               text,
               why,
               source: parsed.source,
@@ -414,10 +425,6 @@ async function handle(request: Request) {
             },
             addedAt?.toISOString(),
           );
-          if (!result.created) {
-            duplicates++;
-            continue;
-          }
           added++;
           const tags = [...item.tags, ...folders]
             .map(normalizeTag)
