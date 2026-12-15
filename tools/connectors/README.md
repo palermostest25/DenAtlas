@@ -1,5 +1,16 @@
 # Read-only connector CLI (preview)
 
+### Browser HTML snapshot
+
+Export bookmarks as Netscape HTML using the browser's own export command. For Safari archives, select only the bookmark HTML from the owner's trusted export. Never pass passwords, history or cookies. In a private directory with restricted permissions, run from the checkout
+
+```sh
+umask 077
+python3 tools/connectors/bookmarks.py firefox laptop /private/bookmarks.html > /private/snapshot.jsonl
+```
+
+Choose `chrome`, `chromium`, `edge`, `firefox` or `safari` and a stable device alias. Check exit status and the skipped count, inspect the JSONL for secrets and then import using the [main guide](../../README.md). No network requests during conversion. UTF-8, up to 64 MiB, 100k links, 64 levels. The adapter records HTTP(S) URLs, title, folder trail, numeric ADD_DATE and DD notes as Atlas evidence. URLs inside labels are defanged. Unsupported, suspicious, overlong and ambiguous trailing punctuation URLs are skipped. Detection is heuristic. Keep the original file secure. Folders become searchable text, without creating browser folders or writing changes back. Identical observations replay safely. Folder moves add evidence and do not delete prior locations. Tested on a synthetic nested export only.
+
 ### TrueNAS SCALE 25.10 dataset metadata
 
 Use the separate WebSocket transport with Node 26. Provide `TRUENAS_ORIGIN=https://storage.example` (trusted TLS origin), `TRUENAS_DATASETS='["pool/music","pool/documents"]'` (exact approved filesystem names, no wildcards), and a read-only `DENATLAS_TRUENAS_TOKEN` from your secret manager. Run `node tools/connectors/truenas.ts lab` and review the private JSONL output before import. This uses [JSON-RPC authentication](https://api.truenas.com/v25.10/api_methods_auth.login_with_api_key.html) and one filtered `pool.dataset.query` per dataset, up to 100. Only names and matching standard mountpoints are exported. No recursion, share enumeration, file access, writes or automatic sync. Unavailable, custom-mounted and locked datasets can stop the run. Fixture-tested only. For a separately approved local read-only mount see [file metadata](../files/README.md).
