@@ -101,7 +101,7 @@ export default function SignUpForm({ redirectUrl }: SignUpFormProps) {
           Create your account
         </CardTitle>
         <CardDescription>
-          Join Karakeep to start organizing your bookmarks
+          Create your DenAtlas account to get started
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">

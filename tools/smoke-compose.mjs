@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+
+const origin="http://localhost:8080";
+const headers={Origin:origin,"Content-Type":"application/json"};
+const post=(path,value)=>fetch(origin+path,{method:"POST",headers,body:JSON.stringify(value)});
+const signup=()=>post("/api/auth/sign-up/email",{name:"Owner",email:randomUUID()+"@example.org",password:randomUUID()});
+const endpoint="/api/atlas/setup";
+assert.equal((await fetch(origin+endpoint)).status,403);
+const first=await signup();
+assert.ok(first.ok);
+assert.equal((await signup()).status,403);
+headers.Cookie=first.headers.getSetCookie().map(c=>c.split(";")[0]).join("; ");
+const key=randomUUID();
+const saved=await post(endpoint,{action:"save",name:"assistant",value:{origin:"https://example.org/v1",detail:"demo",key}});
+assert.equal(saved.status,200);
+assert.ok(!(await saved.text()).includes(key));
+assert.equal((await fetch(origin+"/admin/setup",{headers})).status,200);
+execFileSync("docker",["compose","up","--force-recreate","-d","--wait"],{stdio:"inherit"});
+const current=await fetch(origin+endpoint,{headers});
+assert.equal(current.status,200);
+assert.deepEqual(await current.json(),{assistant:{origin:"https://example.org/v1",detail:"demo"}});
+assert.equal((await post(endpoint,{action:"remove",name:"assistant"})).status,200);
+assert.equal((await signup()).status,403);
+console.log("Compose owner, settings, session and registration lock survived recreation.");

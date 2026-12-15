@@ -169,7 +169,7 @@ function normalizeSafeDisplayName(name: string | null | undefined): string {
     : DEFAULT_DISPLAY_NAME;
 }
 
-async function isFirstUser(): Promise<boolean> {
+export async function isFirstUser(): Promise<boolean> {
   const [{ count: userCount }] = await db
     .select({ count: count() })
     .from(users);
@@ -282,6 +282,15 @@ function rejectSignUp(reason: string, message: string): never {
 }
 
 async function checkSignUp(body: unknown, requestHeaders: Headers | undefined) {
+  if (process.env.DENATLAS_PERSONAL === "true") {
+    if (!(await isFirstUser())) {
+      throw new APIError("FORBIDDEN", { message: "Owner already registered" });
+    }
+    // Serialize competing first registrations at the actual SQLite insert.
+    db.$client.exec(`CREATE TEMP TRIGGER IF NOT EXISTS atlas_single_owner
+      BEFORE INSERT ON main.user WHEN EXISTS (SELECT 1 FROM user)
+      BEGIN SELECT RAISE(ABORT, 'Owner already registered'); END`);
+  }
   if (serverConfig.auth.disableSignups) {
     logEvent({
       "event.name": "user.signup",

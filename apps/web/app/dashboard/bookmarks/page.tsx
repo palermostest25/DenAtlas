@@ -17,7 +17,13 @@ export default async function BookmarksPage() {
   const { t } = await getTranslation();
   return (
     <div className="space-y-6">
-      {session && <AtlasHome key={session.user.id} userId={session.user.id} />}
+      {session && (
+        <AtlasHome
+          key={session.user.id}
+          userId={session.user.id}
+          admin={session.user.role === "admin"}
+        />
+      )}
       <Bookmarks
         query={{ archived: false }}
         showEditorCard={true}

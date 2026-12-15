@@ -388,6 +388,14 @@ describe("with email verification required", () => {
 });
 
 describe("server config restrictions", () => {
+  test("personal Compose locks registration after the first owner", async () => {
+    const { db, signUp } = await setup({ DENATLAS_PERSONAL: "true" });
+    expect((await signUp("owner@example.org")).status).toBe(200);
+    expect((await signUp("second@example.org")).status).toBe(403);
+    expect((await db.query.users.findMany()).map((u) => u.role)).toEqual([
+      "admin",
+    ]);
+  });
   test("signups can be disabled", async () => {
     const { db, signUp, signIn } = await setup({ DISABLE_SIGNUPS: "true" });
     const res = await signUp("user@example.com");

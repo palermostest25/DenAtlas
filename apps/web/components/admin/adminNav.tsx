@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { Activity, ListChecks, Users, Wrench } from "lucide-react";
+import { Activity, Compass, ListChecks, Users, Wrench } from "lucide-react";
 
 import type { SectionNavGroup } from "@/components/settings/SectionNav";
 
@@ -9,6 +9,11 @@ export function adminNavGroups(t: TFunction): SectionNavGroup[] {
   return [
     {
       items: [
+        {
+          name: t("atlas.setup"),
+          icon: <Compass className="size-4" />,
+          path: "/admin/setup",
+        },
         {
           name: t("admin.server_stats.server_stats"),
           icon: <Activity className="size-4" />,

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+if [ "${DENATLAS_PERSONAL:-}" = true ]; then
+  NEXTAUTH_SECRET=$(node --input-type=module <<'JS'
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const path = "/data/.owner-secret";
+if (!existsSync(path)) {
+  if (existsSync("/data/db.db")) throw new Error("Restore the original owner secret with your database.");
+  writeFileSync(path, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
+}
+const secret = readFileSync(path, "utf8");
+if (!/^[a-f0-9]{64}$/.test(secret)) throw new Error("Invalid owner secret.");
+process.stdout.write(secret);
+JS
+  )
+  export NEXTAUTH_SECRET
+  export AUTH_TRUSTED_ORIGINS="$NEXTAUTH_URL"
+fi
+exec /init

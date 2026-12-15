@@ -1,9 +1,13 @@
 import type { Citation } from "@karakeep/db/assistant";
 
-export function modelConfig() {
-  const base = process.env.DENATLAS_MODEL_BASE;
-  const model = process.env.DENATLAS_MODEL;
-  const key = process.env.DENATLAS_MODEL_KEY;
+export function modelConfig(saved?: {
+  origin: string;
+  detail: string;
+  key: string;
+}) {
+  const base = saved?.origin ?? process.env.DENATLAS_MODEL_BASE;
+  const model = saved?.detail ?? process.env.DENATLAS_MODEL;
+  const key = saved?.key ?? process.env.DENATLAS_MODEL_KEY;
   if (!base || !model || !key || !URL.canParse(base)) return null;
   const url = new URL(base);
   if (
@@ -21,8 +25,8 @@ export async function summarize(
   question: string,
   citations: Citation[],
   signal: AbortSignal,
+  config = modelConfig(),
 ) {
-  const config = modelConfig();
   if (!config || !citations.length) return null;
   const evidence = citations.map(({ title, text, why, createdAt }, index) => ({
     number: index + 1,

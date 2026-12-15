@@ -1,5 +1,6 @@
 import { createContextFromRequest } from "@/server/api/client";
 import { modelConfig, summarize } from "@/server/atlasAssistant";
+import { settings } from "@/server/atlasSetup";
 import { z } from "zod";
 
 import {
@@ -56,7 +57,8 @@ async function handle(request: Request) {
     return reply({ error: "Missing DenAtlas permission." }, 403);
   if (read) {
     if (assistant) {
-      const config = user.role === "admin" ? modelConfig() : null;
+      const config =
+        user.role === "admin" ? modelConfig(settings(user.id).assistant) : null;
       return reply({
         turns: conversation(db.$client, user.id),
         provider: config ? { host: config.host, model: config.model } : null,
@@ -113,7 +115,8 @@ async function handle(request: Request) {
         })
         .parse(body);
       const matches = recall(db.$client, user.id, question).slice(0, 5);
-      const config = user.role === "admin" ? modelConfig() : null;
+      const config =
+        user.role === "admin" ? modelConfig(settings(user.id).assistant) : null;
       const chosen = selected.length
         ? matches.filter(
             (item) =>
@@ -137,7 +140,7 @@ async function handle(request: Request) {
         createdAt: item.createdAt,
       }));
       const answer = selected.length
-        ? await summarize(question, citations, request.signal)
+        ? await summarize(question, citations, request.signal, config)
         : null;
       const turn = {
         question,

@@ -1,0 +1,279 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useTranslation } from "@/lib/i18n/client";
+import type { Provider } from "@/server/atlasSetup";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Compass,
+  Database,
+  FileJson,
+  GitBranch,
+  HardDrive,
+  ListChecks,
+  Server,
+  Sparkles,
+} from "lucide-react";
+
+const sources = [
+  ["assistant", "Atlas assistant", Sparkles],
+  ["github", "GitHub", GitBranch],
+  ["arcane", "Arcane", Server],
+  ["todoist", "Todoist", ListChecks],
+  ["truenas", "TrueNAS", HardDrive],
+  ["json", "JSON", FileJson],
+] as const;
+type Saved = Partial<Record<Provider, { origin: string; detail: string }>>;
+const endpoint = "/api/atlas/setup";
+async function request(body?: unknown) {
+  const res = await fetch(
+    endpoint,
+    body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { cache: "no-store" },
+  );
+  if (!res.ok) throw Error("Setup failed");
+  return res.json();
+}
+
+export default function Setup() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const { data, isError, refetch } = useQuery<Saved>({
+    queryKey: ["atlas-setup"],
+    gcTime: 0,
+    retry: false,
+    queryFn: () => request(),
+  });
+  const [open, setOpen] = useState<Provider | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  async function update(
+    name: Provider,
+    action: "import" | "remove" | "save",
+    form?: HTMLFormElement,
+  ) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await request({
+        name,
+        action,
+        value: form ? Object.fromEntries(new FormData(form)) : undefined,
+      });
+      if (action === "import") {
+        setMessage(t("atlas.import_result", { total: result.count }));
+        void client.invalidateQueries({ queryKey: ["atlas"] });
+      } else {
+        form?.reset();
+        client.setQueryData(["atlas-setup"], result);
+        void client.invalidateQueries({ queryKey: ["atlas-conversation"] });
+        setMessage(
+          t(action === "save" ? "atlas.saved_config" : "atlas.removed_config"),
+        );
+      }
+    } catch {
+      setMessage(t("atlas.setup_error"));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="mx-auto w-full max-w-3xl space-y-7 pb-12">
+      <header className="space-y-3 rounded-2xl border border-teal-700/20 bg-gradient-to-br from-teal-50 via-background to-background p-5 dark:from-teal-950/50 sm:p-7">
+        <div className="flex items-center gap-2 text-sm font-semibold text-teal-800 dark:text-teal-300">
+          <Compass className="size-5" />
+          {t("atlas.setup")}
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {t("atlas.ready")}
+        </h1>
+        <p className="text-sm text-muted-foreground">{t("atlas.optional")}</p>
+        <Button asChild>
+          <Link href="/dashboard/bookmarks">
+            {t("atlas.open")}
+            <ArrowRight className="size-4" />
+          </Link>
+        </Button>
+      </header>
+      <section className="space-y-3">
+        <h2 className="font-semibold">{t("atlas.connect")}</h2>
+        {isError ? (
+          <Button onClick={() => void refetch()}>{t("actions.retry")}</Button>
+        ) : !data ? (
+          <p>{t("atlas.loading")}</p>
+        ) : (
+          <div className="divide-y rounded-2xl border">
+            {sources.map(([name, title, Icon]) => {
+              const active = open === name;
+              const saved = data[name];
+              return (
+                <div key={name}>
+                  <button
+                    type="button"
+                    aria-expanded={active}
+                    disabled={busy}
+                    onClick={() => {
+                      setOpen(active ? null : name);
+                      setMessage("");
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl p-4 text-left text-sm font-medium hover:bg-muted/60"
+                  >
+                    <Icon className="size-5 text-muted-foreground" />
+                    {title}
+                    <span className="ms-auto flex items-center gap-1 text-xs text-muted-foreground">
+                      {saved ? (
+                        <>
+                          <Check className="size-4 text-teal-700 dark:text-teal-300" />
+                          {t("atlas.linked")}
+                        </>
+                      ) : (
+                        t("atlas.local_only")
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={active ? "size-4 rotate-180" : "size-4"}
+                    />
+                  </button>
+                  {active && (
+                    <form
+                      key={JSON.stringify(saved)}
+                      className="space-y-4 px-4 pb-5 text-sm"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void update(name, "save", e.currentTarget);
+                      }}
+                    >
+                      <p className="text-muted-foreground">
+                        {t(
+                          name === "assistant"
+                            ? "atlas.ai_help"
+                            : "atlas.source_help",
+                        )}
+                      </p>
+                      {name !== "github" && name !== "todoist" && (
+                        <label className="grid gap-2">
+                          {t("atlas.address")}
+                          <Input
+                            name="origin"
+                            type="url"
+                            required
+                            defaultValue={saved?.origin}
+                            placeholder={
+                              name === "assistant"
+                                ? "https://api.openai.com/v1"
+                                : "https://server.example"
+                            }
+                          />
+                        </label>
+                      )}
+                      {(name === "assistant" ||
+                        name === "json" ||
+                        name === "truenas") && (
+                        <label className="grid gap-2">
+                          {t(
+                            name === "assistant"
+                              ? "atlas.model"
+                              : name === "json"
+                                ? "atlas.path"
+                                : "atlas.datasets",
+                          )}
+                          <Input
+                            name="detail"
+                            required
+                            defaultValue={saved?.detail}
+                            placeholder={
+                              name === "json"
+                                ? "/items.json"
+                                : name === "truenas"
+                                  ? "pool/music"
+                                  : ""
+                            }
+                          />
+                        </label>
+                      )}
+                      {name !== "json" && (
+                        <label className="grid gap-2">
+                          {t("atlas.access_key")}
+                          <Input
+                            name="key"
+                            type="password"
+                            autoComplete="new-password"
+                            required={!saved}
+                            placeholder={saved ? t("atlas.keep") : ""}
+                          />
+                        </label>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <Button disabled={busy} type="submit">
+                          {t("atlas.save_config")}
+                        </Button>
+                        {saved && name !== "assistant" && (
+                          <Button
+                            disabled={busy}
+                            variant="outline"
+                            type="button"
+                            onClick={() => void update(name, "import")}
+                          >
+                            {t("atlas.run")}
+                          </Button>
+                        )}
+                        {saved && (
+                          <Button
+                            disabled={busy}
+                            variant="ghost"
+                            type="button"
+                            onClick={() => void update(name, "remove")}
+                          >
+                            {t("atlas.forget")}
+                          </Button>
+                        )}
+                      </div>
+                      <p role="status">{busy ? t("atlas.loading") : message}</p>
+                    </form>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <Database className="size-4" />
+          {t("atlas.manage")}
+        </h2>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {(
+            [
+              ["/settings/import", "atlas.import_link"],
+              ["/settings/backups", "atlas.backup_link"],
+              ["/settings/preferences", "atlas.preferences_link"],
+              ["/admin/overview", "atlas.health_link"],
+            ] as const
+          ).map(([href, label]) => (
+            <Link
+              key={href}
+              className="flex items-center justify-between rounded-xl border p-4 text-sm hover:bg-muted"
+              href={href}
+            >
+              {t(label)}
+              <ArrowUpRight className="size-4" />
+            </Link>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}

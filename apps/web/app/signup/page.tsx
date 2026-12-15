@@ -1,7 +1,7 @@
 import { redirect } from "next/dist/client/components/navigation";
 import KarakeepLogo from "@/components/KarakeepIcon";
 import SignUpForm from "@/components/signup/SignUpForm";
-import { getServerAuthSession } from "@/server/auth";
+import { getServerAuthSession, isFirstUser } from "@/server/auth";
 
 import {
   isMobileAppRedirect,
@@ -14,6 +14,8 @@ export default async function SignUpPage({
   searchParams: Promise<{ redirectUrl?: string; skipSessionRedirect?: string }>;
 }) {
   const session = await getServerAuthSession();
+  const personal = process.env.DENATLAS_PERSONAL === "true";
+  if (!session && personal && !(await isFirstUser())) redirect("/signin");
   const { redirectUrl: rawRedirectUrl, skipSessionRedirect } =
     await searchParams;
   const redirectUrl = validateRedirectUrl(rawRedirectUrl) ?? "/";
@@ -30,7 +32,7 @@ export default async function SignUpPage({
         <div className="flex items-center justify-center">
           <KarakeepLogo height={80} />
         </div>
-        <SignUpForm redirectUrl={redirectUrl} />
+        <SignUpForm redirectUrl={personal ? "/admin/setup" : redirectUrl} />
       </div>
     </div>
   );

@@ -36,8 +36,10 @@ const OAUTH_FAILED = "OAuth login failed: ";
 
 export default function CredentialsForm({
   redirectUrl,
+  personal,
 }: {
   redirectUrl: string;
+  personal?: boolean;
 }) {
   const [signinError, setSigninError] = useState("");
   const router = useRouter();
@@ -177,17 +179,19 @@ export default function CredentialsForm({
         </form>
       </Form>
 
-      <div className="text-center">
-        <p className="text-sm text-muted-foreground">
-          Don&apos;t have an account?{" "}
-          <Link
-            href="/signup"
-            className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
-          >
-            Sign up
-          </Link>
-        </p>
-      </div>
+      {!personal && (
+        <div className="text-center">
+          <p className="text-sm text-muted-foreground">
+            Don&apos;t have an account?{" "}
+            <Link
+              href="/signup"
+              className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+            >
+              Sign up
+            </Link>
+          </p>
+        </div>
+      )}
     </div>
   );
 }

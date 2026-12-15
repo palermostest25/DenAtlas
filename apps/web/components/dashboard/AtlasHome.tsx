@@ -188,7 +188,13 @@ function Result({ record }: { record: AtlasRecord }) {
   );
 }
 
-export default function AtlasHome({ userId }: { userId: string }) {
+export default function AtlasHome({
+  userId,
+  admin,
+}: {
+  userId: string;
+  admin?: boolean;
+}) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const search = useRef<HTMLInputElement>(null);
@@ -240,16 +246,26 @@ export default function AtlasHome({ userId }: { userId: string }) {
   return (
     <section className="space-y-4 pb-2" aria-label="DenAtlas">
       <div className="space-y-4 rounded-2xl border border-teal-700/15 bg-gradient-to-br from-teal-50 via-background to-background p-4 dark:from-teal-950/50 sm:p-6">
-        <h1
-          id="atlas-title"
-          className="flex items-center gap-2 text-2xl font-semibold tracking-tight"
-        >
-          <Compass
-            aria-hidden
-            className="size-6 text-teal-700 dark:text-teal-400"
-          />{" "}
-          {t("atlas.heading")}
-        </h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1
+            id="atlas-title"
+            className="flex items-center gap-2 text-2xl font-semibold tracking-tight"
+          >
+            <Compass
+              aria-hidden
+              className="size-6 text-teal-700 dark:text-teal-400"
+            />{" "}
+            {t("atlas.heading")}
+          </h1>
+          {admin && (
+            <Link
+              href="/admin/setup"
+              className="text-sm font-medium text-teal-800 hover:underline dark:text-teal-300"
+            >
+              {t("atlas.setup")}
+            </Link>
+          )}
+        </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
           <Input
             id="atlas-recall"

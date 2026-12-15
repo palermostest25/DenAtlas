@@ -1,7 +1,7 @@
 import { redirect } from "next/dist/client/components/navigation";
 import KarakeepLogo from "@/components/KarakeepIcon";
 import SignInForm from "@/components/signin/SignInForm";
-import { getServerAuthSession } from "@/server/auth";
+import { getServerAuthSession, isFirstUser } from "@/server/auth";
 
 import { validateRedirectUrl } from "@karakeep/shared/utils/redirectUrl";
 
@@ -11,6 +11,13 @@ export default async function SignInPage({
   searchParams: Promise<{ redirectUrl?: string | string[] }>;
 }) {
   const session = await getServerAuthSession();
+  if (
+    !session &&
+    process.env.DENATLAS_PERSONAL === "true" &&
+    (await isFirstUser())
+  ) {
+    redirect("/signup");
+  }
   const { redirectUrl: rawRedirectUrl } = await searchParams;
   // A repeated parameter comes in as an array, which isn't a valid target
   const redirectUrl =

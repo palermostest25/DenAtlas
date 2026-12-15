@@ -46,8 +46,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   // Values match the `--background` token in tooling/tailwind/globals.css.
   // These cover the pre-hydration and no-JavaScript cases; once mounted,
   // <ThemeColorSync /> updates them to follow an in-app theme override.

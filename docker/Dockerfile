@@ -303,6 +303,11 @@ ENTRYPOINT ["/init"]
 
 FROM aio_builder AS aio
 
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
+COPY --chmod=755 docker/denatlas-start /usr/local/bin/denatlas-start
+COPY tools/connectors /app/tools/connectors
+ENTRYPOINT ["/usr/local/bin/denatlas-start"]
+
 RUN touch /etc/s6-overlay/s6-rc.d/user/contents.d/init-db-migration \
     /etc/s6-overlay/s6-rc.d/user/contents.d/svc-web \
     /etc/s6-overlay/s6-rc.d/user/contents.d/svc-workers

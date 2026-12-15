@@ -1,0 +1,28 @@
+name: denatlas-web
+services:
+  denatlas:
+    image: ${DENATLAS_IMAGE:-ghcr.io/palermostest25/denatlas@sha256:1543b40ae2b54e051ec91dce55e13788bac6fff8932d60987ab93206d427414a}
+    restart: unless-stopped
+    user: "1000:1000"
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 90s
+    tmpfs:
+      - /run:exec,nosuid,nodev,uid=1000,gid=1000,mode=0755,size=32m
+    environment:
+      DATA_DIR: /data
+      NEXTAUTH_URL: http://localhost:8080
+      DENATLAS_PERSONAL: "true"
+      DISABLE_NEW_RELEASE_CHECK: "true"
+      CRAWLER_HEADLESS_BROWSER: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "127.0.0.1:8080:3000"
+    volumes:
+      - knowledge:/data
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:3000/api/health]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+volumes:
+  knowledge:
