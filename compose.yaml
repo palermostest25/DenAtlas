@@ -1,7 +1,7 @@
 name: denatlas-web
 services:
   denatlas:
-    image: ${DENATLAS_IMAGE:-ghcr.io/palermostest25/denatlas@sha256:1543b40ae2b54e051ec91dce55e13788bac6fff8932d60987ab93206d427414a}
+    image: ${DENATLAS_IMAGE:-ghcr.io/palermostest25/denatlas@sha256:9f76993519d1432618a552442b6f2bcfd06622824d27ea3ec96816fea268ca99}
     restart: unless-stopped
     user: "1000:1000"
     security_opt: [no-new-privileges:true]
