@@ -561,7 +561,7 @@ export default function AtlasHome({
   const [sort, setSort] = useState("relevance");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [editingTableId, setEditingTableId] = useState<number | null>(null);
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(8);
   const [moreFilters, setMoreFilters] = useState(false);
   const [organizingId, setOrganizingId] = useState<number | null>(null);
   const [dbNotice, setDbNotice] = useState("");
@@ -770,7 +770,7 @@ export default function AtlasHome({
   function changeTerm(value: string) {
     cancel();
     setTerm(value);
-    setLimit(20);
+    setLimit(value.trim() ? 20 : 8);
   }
 
   const selectCls =
