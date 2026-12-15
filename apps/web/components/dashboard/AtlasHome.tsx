@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,8 @@ import {
   FileText,
   Link2,
   Search,
+  Sparkles,
+  LoaderCircle,
 } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -101,7 +103,13 @@ function Evidence({ record }: { record: AtlasRecord }) {
   );
 }
 
-function Result({ record }: { record: AtlasRecord }) {
+function Result({
+  record,
+  position,
+}: {
+  record: AtlasRecord;
+  position?: number;
+}) {
   const { t } = useTranslation();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
   const url =
@@ -119,7 +127,10 @@ function Result({ record }: { record: AtlasRecord }) {
   }
 
   return (
-    <li className="flex items-start gap-3 px-3 py-4 text-sm sm:px-5">
+    <li
+      id={position === undefined ? undefined : "source-" + position}
+      className="flex items-start gap-3 px-3 py-4 text-sm sm:px-5"
+    >
       <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
         <Icon aria-hidden className="size-[18px]" />
       </span>
@@ -128,6 +139,11 @@ function Result({ record }: { record: AtlasRecord }) {
           className="text-base font-semibold leading-snug tracking-tight"
           dir="auto"
         >
+          {position !== undefined && (
+            <span className="me-1.5 text-sm text-teal-700 dark:text-teal-300">
+              [{position + 1}]
+            </span>
+          )}
           {url ? (
             <a
               href={url}
@@ -221,12 +237,78 @@ export default function AtlasHome({
     networkMode: "always",
     gcTime: 0,
   });
+  const { data: ai } = useQuery<{
+    enabled: boolean;
+    hosts: string[];
+    expand: boolean;
+  }>({
+    queryKey: ["atlas-ai", userId],
+    enabled: !!admin,
+    staleTime: 15000,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const r = await fetch("/api/atlas?ask", { signal, cache: "no-store" });
+      if (!r.ok) throw Error();
+      return r.json();
+    },
+  });
+  const [local, setLocal] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [smart, setSmart] = useState<{
+    records?: AtlasRecord[];
+    terms?: string;
+    answer?: string;
+    model?: string;
+    host?: string;
+    fallback?: boolean;
+    blocked?: boolean;
+    error?: boolean;
+  }>();
+  const current = useRef<AbortController | null>(null);
+  useEffect(() => () => current.current?.abort(), []);
+  function cancel() {
+    current.current?.abort();
+    current.current = null;
+    setWorking(false);
+    setSmart(undefined);
+  }
+  async function ask() {
+    if (!term.trim() || !ai?.enabled || local || working) return;
+    cancel();
+    const ctrl = new AbortController();
+    current.current = ctrl;
+    setWorking(true);
+    try {
+      const r = await fetch("/api/atlas?ask", {
+        method: "POST",
+        signal: ctrl.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: term.trim(), source }),
+      });
+      if (!r.ok) throw Error();
+      const reply = await r.json();
+      if (!ctrl.signal.aborted) setSmart(reply);
+    } catch {
+      if (!ctrl.signal.aborted) setSmart({ error: true });
+    } finally {
+      if (current.current === ctrl) {
+        current.current = null;
+        setWorking(false);
+      }
+    }
+  }
   const loading = isPending || term.trim() !== query;
-  const sources = [...new Set(data.map((record) => record.source))];
+  const evidence = smart?.records ?? [];
+  const combined = [
+    ...evidence,
+    ...data.filter((r) => !evidence.some((e) => e.id === r.id)),
+  ];
+  const sources = [...new Set(combined.map((record) => record.source))];
   const selected = sources.includes(source) ? source : "";
   const results = selected
-    ? data.filter((record) => record.source === selected)
-    : data;
+    ? combined.filter((record) => record.source === selected)
+    : combined;
 
   useHotkeys(
     "mod+k",
@@ -238,6 +320,7 @@ export default function AtlasHome({
   );
 
   function changeTerm(value: string) {
+    cancel();
     setTerm(value);
     setSource("");
     setLimit(value.trim() ? 10 : 4);
@@ -270,6 +353,14 @@ export default function AtlasHome({
           <Input
             id="atlas-recall"
             ref={search}
+            maxLength={512}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") cancel();
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void ask();
+              }
+            }}
             type="search"
             className="h-12 rounded-xl bg-background shadow-sm sm:pe-24 md:text-base"
             placeholder={t("atlas.search")}
@@ -294,6 +385,114 @@ export default function AtlasHome({
             }}
           />
         </div>
+        {admin && ai && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {ai.enabled ? (
+              <>
+                <Button
+                  size="sm"
+                  type="button"
+                  className="rounded-lg bg-teal-700 text-white hover:bg-teal-800"
+                  disabled={!term.trim() || local}
+                  onClick={() => (working ? cancel() : void ask())}
+                >
+                  {working ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-4" />
+                  )}
+                  {working ? t("atlas.stop") : t("atlas.ask_ai")}
+                </Button>
+                <button
+                  type="button"
+                  className="rounded-lg border bg-background px-3 py-2 font-medium aria-pressed:bg-muted"
+                  aria-pressed={local}
+                  onClick={() => {
+                    cancel();
+                    setLocal(!local);
+                  }}
+                >
+                  {local ? "✓ " : ""}
+                  {t("atlas.local_mode")}
+                </button>
+                {!local && (
+                  <span className="text-muted-foreground">
+                    {t("atlas.ask_hint")}
+                  </span>
+                )}
+                {!local && term.trim() && (
+                  <p className="basis-full break-words text-muted-foreground">
+                    {t("atlas.privacy", { hosts: ai.hosts.join(" → ") })}
+                  </p>
+                )}
+              </>
+            ) : (
+              <Link
+                className="inline-flex items-center gap-2 font-medium text-teal-800 dark:text-teal-300"
+                href="/admin/setup"
+              >
+                <Sparkles className="size-4" />
+                {t("atlas.ask_setup")}
+              </Link>
+            )}
+          </div>
+        )}
+        {(working || smart) && (
+          <article
+            className="space-y-3 rounded-xl border border-teal-600/25 bg-background p-4 text-sm shadow-sm"
+            role="status"
+          >
+            <div className="flex flex-wrap items-center gap-2 font-medium">
+              <Sparkles className="size-4 text-teal-600" />
+              {working ? t("atlas.thinking") : t("atlas.answer")}
+              {smart?.model && (
+                <span className="break-all text-xs font-normal text-muted-foreground">
+                  {smart.fallback ? t("atlas.backup_used") + " · " : ""}
+                  {smart.host} · {smart.model}
+                </span>
+              )}
+            </div>
+            {smart && (
+              <p
+                className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]"
+                dir="auto"
+              >
+                {smart.answer ??
+                  t(
+                    smart.blocked
+                      ? "atlas.blocked"
+                      : smart.error
+                        ? "atlas.query_error"
+                        : evidence.length
+                          ? "atlas.unavailable"
+                          : "atlas.ask_not_found",
+                  )}
+              </p>
+            )}
+            {smart?.terms && (
+              <div className="text-xs text-muted-foreground">
+                {t("atlas.related")} · {smart.terms}
+              </div>
+            )}
+            {!!evidence.length && (
+              <div className="flex flex-wrap gap-2">
+                {evidence.map((item, i) => (
+                  <button
+                    key={item.id}
+                    className="max-w-full truncate rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs hover:bg-muted"
+                    onClick={() =>
+                      document
+                        .getElementById("source-" + i)
+                        ?.scrollIntoView({ block: "center" })
+                    }
+                  >
+                    [{i + 1}] {item.title}
+                  </button>
+                ))}
+              </div>
+            )}
+          </article>
+        )}
       </div>
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-semibold tracking-tight">
@@ -304,7 +503,10 @@ export default function AtlasHome({
             className="max-w-[50%] rounded-md border bg-background p-2 text-xs"
             aria-label={t("common.source")}
             value={selected}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              cancel();
+              setSource(event.target.value);
+            }}
           >
             <option value="">{t("atlas.sources")}</option>
             {sources.map((name) => (
@@ -329,12 +531,18 @@ export default function AtlasHome({
       </div>
       {!loading && results.length > 0 && (
         <ul className="divide-y overflow-hidden rounded-2xl border bg-background shadow-sm">
-          {results.slice(0, limit).map((record) => (
-            <Result key={record.id} record={record} />
-          ))}
+          {results
+            .slice(0, Math.max(limit, evidence.length))
+            .map((record, i) => (
+              <Result
+                key={record.id}
+                record={record}
+                position={i < evidence.length ? i : undefined}
+              />
+            ))}
         </ul>
       )}
-      {!loading && results.length > limit && (
+      {!loading && results.length > Math.max(limit, evidence.length) && (
         <Button
           variant="outline"
           size="sm"

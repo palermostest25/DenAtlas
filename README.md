@@ -12,7 +12,9 @@ docker compose up -d
 
 Open **[localhost:8080](http://localhost:8080)** on the Docker host. Create the owner account. Registration closes automatically. Choose **Open my atlas** to start immediately or configure services on **DenAtlas setup**. You can return to setup from Home.
 
-- **Connections** supports an OpenAI-compatible assistant, GitHub, Arcane, Todoist, TrueNAS dataset metadata and a JSON feed. Use trusted HTTPS addresses and read-only keys. Save a connection, then choose **Import now** to read a snapshot. Changing an endpoint requires entering its key again. Removing a connection retains imported records.
+- **Home search** stays local while typing. Enable AI in setup and press Enter or **Ask AI** to submit a question. The selected models receive your question and matching snippets for cited answers. Keep personal scope to exclude connected sources. Secret filtering is best effort. Use local search for sensitive material.
+- **AI routing** supports CLIProxyAPI, OpenRouter and compatible chat endpoints. Load models, enter an ID or let **Choose best** rank the catalog. It cannot check your balance. Add alternate models and up to two backup connections for outages and quota errors. Backups can receive the same data and incur charges. Select `openrouter/free` for free routing. OpenRouter Auto can use paid models.
+- **Connections** imports GitHub, GitLab, Gitea, Arcane, Todoist, TrueNAS dataset metadata, Linkwarden, Raindrop.io, Paperless-ngx, Home Assistant and JSON feeds. Arcane and TrueNAS also accept a username and password where MFA is not required. Prefer HTTPS and read-only keys. Save a connection, then choose **Import now** to read a snapshot. Changing an endpoint requires entering its key again. Removing a connection retains imported records.
 - **Backup schedule and downloads** lets you schedule and download ZIPs with bookmark metadata and personal captures. Keep a copy off the host. To restore captures, extract `denatlas-captures.jsonl` and select it under **Restore captures**. Use **Import bookmarks** for the bookmark JSON.
 
 ## Storage and access

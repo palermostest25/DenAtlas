@@ -4,10 +4,18 @@ import {
   connection,
   provider,
   publicSettings,
+  resolveConnection,
   readSource,
   save,
   settings,
 } from "@/server/atlasSetup";
+import {
+  models,
+  modelConfig,
+  slots,
+  best,
+  complete,
+} from "@/server/atlasModels";
 import { z } from "zod";
 
 import { capture } from "@karakeep/db/atlas";
@@ -46,6 +54,11 @@ async function setup(request: Request) {
     const body = z
       .discriminatedUnion("action", [
         z.strictObject({
+          action: z.enum(["models", "test"]),
+          name: z.enum(slots),
+          value: connection,
+        }),
+        z.strictObject({
           action: z.literal("restore"),
           records: z
             .array(
@@ -73,6 +86,29 @@ async function setup(request: Request) {
         }),
       ])
       .parse(await request.json());
+    if (body.action === "models" || body.action === "test") {
+      const value = resolveConnection(settings(user.id), body.name, body.value);
+      const config = modelConfig(value);
+      if (!config) return reply({}, 400);
+      const pref = value.options?.preference ?? "quality";
+      const ids =
+        body.action === "models" || config.model === "auto"
+          ? await models(config, request.signal, true)
+          : [];
+      const preferred = best(ids, pref, config.host);
+      if (body.action === "models") return reply({ ids, preferred });
+      const model = config.model === "auto" ? preferred : config.model;
+      if (!model) return reply({}, 400);
+      const start = Date.now();
+      await complete(
+        { ...config, model },
+        "Reply with OK.",
+        "Connection test",
+        AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
+        256,
+      );
+      return reply({ model, elapsed: Date.now() - start });
+    }
     if (body.action === "restore") {
       for (const { createdAt, ...record } of body.records)
         capture(db.$client, user.id, record, createdAt);

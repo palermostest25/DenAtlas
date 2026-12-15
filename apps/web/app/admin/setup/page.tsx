@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import AtlasModels from "@/components/admin/AtlasModels";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/lib/i18n/client";
@@ -19,18 +20,27 @@ import {
   HardDrive,
   ListChecks,
   Server,
-  Sparkles,
 } from "lucide-react";
 
 const sources = [
-  ["assistant", "Atlas assistant", Sparkles],
   ["github", "GitHub", GitBranch],
   ["arcane", "Arcane", Server],
   ["todoist", "Todoist", ListChecks],
   ["truenas", "TrueNAS", HardDrive],
+  ["gitlab", "GitLab", GitBranch],
+  ["gitea", "Gitea", GitBranch],
+  ["linkwarden", "Linkwarden", Database],
+  ["paperless", "Paperless-ngx", FileJson],
+  ["raindrop", "Raindrop.io", Database],
+  ["homeassistant", "Home Assistant", Server],
   ["json", "JSON", FileJson],
 ] as const;
-type Saved = Partial<Record<Provider, { origin: string; detail: string }>>;
+type Saved = Partial<
+  Record<
+    Provider,
+    { origin: string; detail: string; username?: string; lan?: boolean }
+  >
+>;
 const endpoint = "/api/atlas/setup";
 async function request(body?: unknown) {
   const res = await fetch(
@@ -138,6 +148,8 @@ export default function Setup() {
     queryFn: () => request(),
   });
   const [open, setOpen] = useState<Provider | null>(null);
+  const [filter, setFilter] = useState("");
+  const [login, setLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function update(
@@ -148,16 +160,19 @@ export default function Setup() {
     setBusy(true);
     setMessage("");
     try {
+      const fields = form ? Object.fromEntries(new FormData(form)) : undefined;
       const result = await request({
         name,
         action,
-        value: form ? Object.fromEntries(new FormData(form)) : undefined,
+        value: fields ? { ...fields, lan: fields.lan === "on" } : undefined,
       });
       if (action === "import") {
         setMessage(t("atlas.import_result", { total: result.count }));
         void client.invalidateQueries({ queryKey: ["atlas"] });
       } else {
-        form?.reset();
+        const secret =
+          form?.querySelector<HTMLInputElement>('input[name="key"]');
+        if (secret) secret.value = "";
         client.setQueryData(["atlas-setup"], result);
         void client.invalidateQueries({ queryKey: ["atlas-conversation"] });
         setMessage(
@@ -188,145 +203,202 @@ export default function Setup() {
           </Link>
         </Button>
       </header>
+      {data && <AtlasModels data={data} />}
       <section className="space-y-3">
         <h2 className="font-semibold">{t("atlas.connect")}</h2>
+        <Input
+          type="search"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder={t("atlas.connections_filter")}
+          aria-label={t("atlas.connections_filter")}
+        />
         {isError ? (
           <Button onClick={() => void refetch()}>{t("actions.retry")}</Button>
         ) : !data ? (
           <p>{t("atlas.loading")}</p>
         ) : (
           <div className="divide-y rounded-2xl border">
-            {sources.map(([name, title, Icon]) => {
-              const active = open === name;
-              const saved = data[name];
-              return (
-                <div key={name}>
-                  <button
-                    type="button"
-                    aria-expanded={active}
-                    disabled={busy}
-                    onClick={() => {
-                      setOpen(active ? null : name);
-                      setMessage("");
-                    }}
-                    className="flex w-full items-center gap-3 rounded-xl p-4 text-left text-sm font-medium hover:bg-muted/60"
-                  >
-                    <Icon className="size-5 text-muted-foreground" />
-                    {title}
-                    <span className="ms-auto flex items-center gap-1 text-xs text-muted-foreground">
-                      {saved ? (
-                        <>
-                          <Check className="size-4 text-teal-700 dark:text-teal-300" />
-                          {t("atlas.linked")}
-                        </>
-                      ) : (
-                        t("atlas.local_only")
-                      )}
-                    </span>
-                    <ChevronDown
-                      className={active ? "size-4 rotate-180" : "size-4"}
-                    />
-                  </button>
-                  {active && (
-                    <form
-                      key={JSON.stringify(saved)}
-                      className="space-y-4 px-4 pb-5 text-sm"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void update(name, "save", e.currentTarget);
+            {sources
+              .filter(([, title]) =>
+                title.toLowerCase().includes(filter.toLowerCase()),
+              )
+              .map(([name, title, Icon]) => {
+                const active = open === name;
+                const saved = data[name];
+                return (
+                  <div key={name}>
+                    <button
+                      type="button"
+                      aria-expanded={active}
+                      disabled={busy}
+                      onClick={() => {
+                        setLogin(
+                          saved
+                            ? !!saved.username
+                            : name === "arcane" || name === "truenas",
+                        );
+                        setOpen(active ? null : name);
+                        setMessage("");
                       }}
+                      className="flex w-full items-center gap-3 rounded-xl p-4 text-left text-sm font-medium hover:bg-muted/60"
                     >
-                      <p className="text-muted-foreground">
-                        {t(
-                          name === "assistant"
-                            ? "atlas.ai_help"
-                            : "atlas.source_help",
+                      <Icon className="size-5 text-muted-foreground" />
+                      {title}
+                      <span className="ms-auto flex items-center gap-1 text-xs text-muted-foreground">
+                        {saved ? (
+                          <>
+                            <Check className="size-4 text-teal-700 dark:text-teal-300" />
+                            {t("atlas.linked")}
+                          </>
+                        ) : (
+                          t("atlas.local_only")
                         )}
-                      </p>
-                      {name !== "github" && name !== "todoist" && (
-                        <label className="grid gap-2">
-                          {t("atlas.address")}
-                          <Input
-                            name="origin"
-                            type="url"
-                            required
-                            defaultValue={saved?.origin}
-                            placeholder={
-                              name === "assistant"
-                                ? "https://api.openai.com/v1"
-                                : "https://server.example"
-                            }
-                          />
-                        </label>
-                      )}
-                      {(name === "assistant" ||
-                        name === "json" ||
-                        name === "truenas") && (
-                        <label className="grid gap-2">
-                          {t(
-                            name === "assistant"
-                              ? "atlas.model"
-                              : name === "json"
-                                ? "atlas.path"
-                                : "atlas.datasets",
+                      </span>
+                      <ChevronDown
+                        className={active ? "size-4 rotate-180" : "size-4"}
+                      />
+                    </button>
+                    {active && (
+                      <form
+                        key={JSON.stringify(saved)}
+                        className="space-y-4 px-4 pb-5 text-sm"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void update(name, "save", e.currentTarget);
+                        }}
+                      >
+                        <p className="text-muted-foreground">
+                          {t("atlas.source_help")}
+                        </p>
+                        {name !== "github" &&
+                          name !== "todoist" &&
+                          name !== "raindrop" && (
+                            <label className="grid gap-2">
+                              {t("atlas.address")}
+                              <Input
+                                name="origin"
+                                type="url"
+                                required
+                                defaultValue={saved?.origin}
+                                placeholder={
+                                  name === "gitlab"
+                                    ? "https://gitlab.com"
+                                    : "https://server.example"
+                                }
+                              />
+                            </label>
                           )}
-                          <Input
-                            name="detail"
-                            required
-                            defaultValue={saved?.detail}
-                            placeholder={
-                              name === "json"
-                                ? "/items.json"
-                                : name === "truenas"
-                                  ? "pool/music"
-                                  : ""
-                            }
-                          />
-                        </label>
-                      )}
-                      {name !== "json" && (
-                        <label className="grid gap-2">
-                          {t("atlas.access_key")}
-                          <Input
-                            name="key"
-                            type="password"
-                            autoComplete="new-password"
-                            required={!saved}
-                            placeholder={saved ? t("atlas.keep") : ""}
-                          />
-                        </label>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button disabled={busy} type="submit">
-                          {t("atlas.save_config")}
-                        </Button>
-                        {saved && name !== "assistant" && (
-                          <Button
-                            disabled={busy}
-                            variant="outline"
-                            type="button"
-                            onClick={() => void update(name, "import")}
-                          >
-                            {t("atlas.run")}
-                          </Button>
+                        {name === "arcane" && (
+                          <label className="flex gap-2">
+                            <input
+                              type="checkbox"
+                              name="lan"
+                              defaultChecked={saved?.lan}
+                            />
+                            {t("atlas.lan")}
+                          </label>
                         )}
-                        {saved && (
-                          <Button
-                            disabled={busy}
-                            variant="ghost"
-                            type="button"
-                            onClick={() => void update(name, "remove")}
-                          >
-                            {t("atlas.forget")}
-                          </Button>
+                        {(name === "arcane" || name === "truenas") && (
+                          <>
+                            <label className="grid gap-2">
+                              {t("atlas.method")}
+                              <select
+                                className="rounded-lg border bg-background p-2"
+                                value={login ? "login" : "key"}
+                                onChange={(e) =>
+                                  setLogin(e.target.value === "login")
+                                }
+                              >
+                                <option value="login">
+                                  {t("atlas.password_mode")}
+                                </option>
+                                <option value="key">
+                                  {t("atlas.api_mode")}
+                                </option>
+                              </select>
+                            </label>
+                            {login && (
+                              <label className="grid gap-2">
+                                {t("atlas.username")}
+                                <Input
+                                  autoComplete="username"
+                                  name="username"
+                                  defaultValue={saved?.username}
+                                  required
+                                />
+                              </label>
+                            )}
+                            <p className="text-xs text-muted-foreground">
+                              {t("atlas.sources_hint")}
+                            </p>
+                          </>
                         )}
-                      </div>
-                      <p role="status">{busy ? t("atlas.loading") : message}</p>
-                    </form>
-                  )}
-                </div>
-              );
-            })}
+                        {(name === "json" || name === "truenas") && (
+                          <label className="grid gap-2">
+                            {t(
+                              name === "json" ? "atlas.path" : "atlas.datasets",
+                            )}
+                            <Input
+                              name="detail"
+                              required
+                              defaultValue={saved?.detail}
+                              placeholder={
+                                name === "json"
+                                  ? "/items.json"
+                                  : name === "truenas"
+                                    ? "pool/music"
+                                    : ""
+                              }
+                            />
+                          </label>
+                        )}
+                        {name !== "json" && (
+                          <label className="grid gap-2">
+                            {t(login ? "atlas.password" : "atlas.access_key")}
+                            <Input
+                              key={String(login)}
+                              name="key"
+                              type="password"
+                              autoComplete="new-password"
+                              required={!saved}
+                              placeholder={saved ? t("atlas.keep") : ""}
+                            />
+                          </label>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <Button disabled={busy} type="submit">
+                            {t("atlas.save_config")}
+                          </Button>
+                          {saved && (
+                            <Button
+                              disabled={busy}
+                              variant="outline"
+                              type="button"
+                              onClick={() => void update(name, "import")}
+                            >
+                              {t("atlas.run")}
+                            </Button>
+                          )}
+                          {saved && (
+                            <Button
+                              disabled={busy}
+                              variant="ghost"
+                              type="button"
+                              onClick={() => void update(name, "remove")}
+                            >
+                              {t("atlas.forget")}
+                            </Button>
+                          )}
+                        </div>
+                        <p role="status">
+                          {busy ? t("atlas.loading") : message}
+                        </p>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         )}
       </section>

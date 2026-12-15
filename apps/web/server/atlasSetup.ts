@@ -12,21 +12,39 @@ import { z } from "zod";
 
 import serverConfig from "@karakeep/shared/config";
 
+import {
+  isSlot,
+  options,
+  privateAddress,
+  slots,
+  modelConfig,
+} from "./atlasModels";
+import type { Target } from "./atlasModels";
+
 export const provider = z.enum([
-  "assistant",
+  ...slots,
   "github",
   "todoist",
   "arcane",
   "truenas",
+  "gitlab",
+  "gitea",
+  "linkwarden",
+  "raindrop",
+  "paperless",
+  "homeassistant",
   "json",
 ]);
 export type Provider = z.infer<typeof provider>;
 export const connection = z.strictObject({
+  username: z.string().trim().max(128).optional(),
+  options: options.optional(),
+  anonymous: z.boolean().optional(),
+  lan: z.boolean().optional(),
   origin: z.string().trim().max(512).default(""),
   detail: z.string().trim().max(2048).default(""),
   key: z
     .string()
-    .trim()
     .max(4096)
     .regex(/^[^\r\n\0]*$/)
     .default(""),
@@ -62,37 +80,59 @@ export function settings(owner: string): Settings {
     );
 }
 
+export function resolveConnection(
+  current: Settings,
+  name: Provider,
+  value: Connection,
+) {
+  if (value.username && name !== "arcane" && name !== "truenas")
+    throw Error("Password unsupported");
+  if (!isSlot(name) && (value.options || value.anonymous))
+    throw Error("Unsupported options");
+  if (!value.username) value.key = value.key.trim();
+  const previous = current[name];
+  if (name === "github" || name === "todoist" || name === "raindrop")
+    value.origin = "";
+  else {
+    const url = new URL(value.origin);
+    if (
+      (url.protocol !== "https:" &&
+        !(
+          value.lan &&
+          (isSlot(name) || name === "arcane") &&
+          privateAddress(url)
+        )) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (!isSlot(name) && url.pathname !== "/")
+    )
+      throw Error("Invalid HTTPS address");
+    value.origin = url.href.replace(/\/$/, "");
+  }
+  if (name === "json") {
+    if (!/^\/[\w-]+(?:\/[\w-]+)*(?:\.json)?$/.test(value.detail))
+      throw Error("Invalid path");
+    value.key = "";
+  } else {
+    if (value.anonymous) value.key = "";
+    else if (
+      !value.key &&
+      previous?.origin === value.origin &&
+      (previous.username || "") === (value.username || "")
+    )
+      value.key = previous.key;
+    if (!value.key && !value.anonymous) throw Error("Missing credential");
+  }
+  if ((isSlot(name) || name === "truenas") && !value.detail)
+    throw Error("Missing detail");
+  return value;
+}
 export function save(owner: string, name: Provider, value: Connection | null) {
   const current = settings(owner);
-  if (value) {
-    const previous = current[name];
-    if (name === "github" || name === "todoist") value.origin = "";
-    else {
-      const url = new URL(value.origin);
-      if (
-        url.protocol !== "https:" ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        (name !== "assistant" && url.pathname !== "/")
-      )
-        throw Error("Invalid HTTPS address");
-      value.origin = url.href.replace(/\/$/, "");
-    }
-    if (name === "json") {
-      if (!/^\/[\w-]+(?:\/[\w-]+)*(?:\.json)?$/.test(value.detail))
-        throw Error("Invalid path");
-      value.key = "";
-    } else {
-      if (!value.key && previous?.origin === value.origin)
-        value.key = previous.key;
-      if (!value.key) throw Error("Missing credential");
-    }
-    if ((name === "assistant" || name === "truenas") && !value.detail)
-      throw Error("Missing detail");
-    current[name] = value;
-  } else delete current[name];
+  if (value) current[name] = resolveConnection(current, name, value);
+  else delete current[name];
   const { file, key } = location(owner);
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
@@ -110,11 +150,27 @@ export function save(owner: string, name: Provider, value: Connection | null) {
 
 export function publicSettings(owner: string) {
   return Object.fromEntries(
-    Object.entries(settings(owner)).map(([name, { origin, detail }]) => [
-      name,
-      { origin, detail },
-    ]),
+    Object.entries(settings(owner)).map(
+      ([name, { origin, detail, username, options, lan, anonymous }]) => [
+        name,
+        { origin, detail, username, options, lan, anonymous },
+      ],
+    ),
   );
+}
+
+export function routing(owner: string) {
+  const saved = settings(owner);
+  const primary = modelConfig(saved.assistant);
+  const prefs = saved.assistant?.options ?? options.parse({});
+  const targets: Target[] = primary ? [primary] : [];
+  if (primary && prefs.fallback)
+    for (const name of ["backup", "reserve"] as const) {
+      const endpoint = saved[name];
+      const config = endpoint && modelConfig(endpoint);
+      if (config) targets.push(config);
+    }
+  return { targets, prefs };
 }
 
 export async function readSource(
@@ -122,7 +178,7 @@ export async function readSource(
   value: Connection,
   signal: AbortSignal,
 ) {
-  if (name === "assistant") throw Error("Invalid source");
+  if (isSlot(name)) throw Error("Invalid source");
   const dir =
     process.env.DENATLAS_PERSONAL === "true"
       ? "/app/tools/connectors"
@@ -139,6 +195,8 @@ export async function readSource(
     maxBuffer: 8 * 1024 * 1024,
     env: {
       NODE_ENV: "production",
+      [prefix + "_USERNAME"]: value.username || undefined,
+      [prefix + "_ALLOW_HTTP"]: value.lan ? "true" : undefined,
       [prefix + "_ORIGIN"]: value.origin || undefined,
       ["DENATLAS_" + prefix + "_TOKEN"]: value.key,
       JSON_PATH: value.detail,

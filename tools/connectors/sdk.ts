@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type Row = Record<string, unknown>;
@@ -6,11 +7,11 @@ export type Item = { text: string; externalId: string };
 export type Host = { get(path: string, query?: Record<string, string>): Promise<unknown> };
 export type Connector = {
   id: string; name: string; version: `${number}.${number}.${number}`; sdk: 1;
-  resources: string[]; auth: "bearer" | "api-key" | "none";
+  resources: string[]; auth: "bearer" | "token" | "Token" | "api-key" | "none";
   origin: string | null; routes: RegExp[];
   sync(host: Host): AsyncIterable<Item>;
 };
-export type Connection = { account: string; workspace?: string; origin?: string; token?: string; signal?: AbortSignal };
+export type Connection = { account: string; workspace?: string; origin?: string; username?: string; token?: string; signal?: AbortSignal };
 
 export function row(value: unknown): Row {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Expected object");
@@ -37,7 +38,13 @@ export function validateConfig(module: Connector, config: Connection) {
   id(config.account);
   if (module.sdk !== 1 || !module.routes.length) throw Error("Incompatible module");
   const origin = module.origin ?? config.origin;
-  if (!origin || new URL(origin).origin !== origin || !origin.startsWith("https://")) throw Error("Expected HTTPS origin");
+  const url = origin ? new URL(origin) : undefined;
+  if (!origin || !url || url.origin !== origin) throw Error("Expected canonical origin");
+  // URL canonicalization above excludes alternate IP encodings, paths and credentials.
+  const privateArcane = module.id === "arcane" && url.protocol === "http:" && isIPv4(url.hostname) &&
+    /^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(url.hostname);
+  if (!origin.startsWith("https://") && !privateArcane) throw Error("Expected HTTPS origin");
+  if (config.username && (module.id !== "arcane" || !config.username.trim())) throw Error("Invalid username");
   if (config.origin && origin !== config.origin) throw Error("Wrong origin");
   if (module.auth !== "none" && !config.token?.trim()) throw Error("Missing credential");
   return origin;
@@ -66,8 +73,30 @@ export async function* sync(module: Connector, config: Connection, request = fet
   const source = `${module.id}:${config.account}`;
   const workspace = id(config.workspace ?? "default");
   const headers = new Headers({ Accept: "application/json" });
-  if (module.auth === "api-key") headers.set("X-Api-Key", config.token!);
+  const secrets = config.token ? [config.token] : [];
+  if (config.username) {
+    const timeout = AbortSignal.timeout(15000);
+    const response = await request(new URL("/api/auth/login", origin), {
+      method: "POST", redirect: "error", credentials: "omit",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ username: config.username, password: config.token }),
+      signal: config.signal ? AbortSignal.any([timeout, config.signal]) : timeout,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Error("Authentication failed");
+    }
+    const reply = row(await readBody(response));
+    const data = row(reply.data);
+    if (reply.success === false || data.success === false || data.mfa ||
+        (data.status !== undefined && data.status !== "authenticated") ||
+        typeof data.token !== "string" || !/^[A-Za-z0-9_.-]+$/.test(data.token)) throw Error("Authentication failed");
+    secrets.push(data.token);
+    if (typeof data.refreshToken === "string" && data.refreshToken) secrets.push(data.refreshToken);
+    headers.set("Authorization", "Bearer " + data.token);
+  } else if (module.auth === "api-key") headers.set("X-Api-Key", config.token!);
   if (module.auth === "bearer") headers.set("Authorization", `Bearer ${config.token}`);
+  if (module.auth === "token" || module.auth === "Token") headers.set("Authorization", `${module.auth} ${config.token}`);
   const seen = new Set<string>();
   let requests = 0;
   const host: Host = {
@@ -94,7 +123,7 @@ export async function* sync(module: Connector, config: Connection, request = fet
   for await (const { text, externalId } of module.sync(host)) {
     config.signal?.throwIfAborted();
     if (!text.trim() || text.length > 65536 || !/^[\w:-]{1,512}$/.test(externalId)) throw Error("Invalid record");
-    if (config.token && (text.includes(config.token) || externalId.includes(config.token))) throw Error("Credential reflected");
+    if (secrets.some(secret => text.includes(secret) || externalId.includes(secret))) throw Error("Credential reflected");
     if (seen.has(externalId)) continue;
     if (seen.size >= 100000) throw Error("Record limit");
     seen.add(externalId);

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { github, arcane, todoist, json } from "./adapters.ts";
 import { library, webhook } from "./example/library.ts";
-import { sync, type Connector } from "./sdk.ts";
+import { sync, validateConfig, type Connector } from "./sdk.ts";
 
 const origin = "https://fixture.invalid";
 const token = "fixture-secret";
@@ -69,4 +69,53 @@ test("standalone extension emits JSONL with no registry change; authenticated we
     { cwd: import.meta.dirname, encoding: "utf8", env: { LIBRARY_ORIGIN: origin } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { ...signed.item, source: "library:local" });
+});
+
+test("only Arcane accepts canonical private IPv4 origins over HTTP", () => {
+  const check = (origin: string, module = arcane) => validateConfig(module, { account: "lab", origin, token });
+  for (const ip of ["10.0.0.1", "192.168.0.2", "172.16.0.1", "172.31.255.254"]) {
+    const origin = "http://" + ip + ":3552";
+    assert.equal(check(origin), origin);
+    assert.throws(() => check(origin, json("/items.json")));
+  }
+  for (const host of ["172.15.0.1", "172.32.0.1", "192.169.0.1", "10.0.0.1.example", "10.1",
+    "127.0.0.1", "169.254.169.254", "10.0.0.1/", "user@10.0.0.1", "10.0.0.1?x", "[::1]"]) {
+    assert.throws(() => check("http://" + host));
+  }
+});
+
+test("Arcane sends the password once and uses only the access token for reads", async () => {
+  const config = { account: "lab", origin: "http://192.168.1.2:3552", username: "reader", token };
+  const paths: string[] = [];
+  const read = (login: Response, name = "local") => Array.fromAsync(sync(arcane, config, async (input, options) => {
+    const url = new URL(String(input));
+    paths.push(url.pathname);
+    assert.equal(url.origin, config.origin);
+    assert.equal(options?.redirect, "error");
+    assert.equal(options?.credentials, "omit");
+    const headers = new Headers(options?.headers);
+    assert.equal(headers.has("X-Api-Key"), false);
+    if (url.pathname === "/api/auth/login") {
+      assert.equal(options?.method, "POST");
+      assert.equal(headers.has("Authorization"), false);
+      assert.deepEqual(JSON.parse(String(options.body)), { username: "reader", password: token });
+      return login;
+    }
+    assert.equal(options?.method, "GET");
+    assert.equal(headers.get("Authorization"), "Bearer access.fixture");
+    return Response.json(url.pathname === "/api/app/version" ? { currentVersion: "3" } :
+      { data: [{ id: 1, name, connected: false }], pagination: { hasNextPage: false } });
+  }));
+  const success = () => Response.json({ success: true, data: {
+    success: true, status: "authenticated", token: "access.fixture", refreshToken: "refresh.fixture",
+  } });
+  assert.equal((await read(success())).length, 1);
+  assert.deepEqual(paths, ["/api/auth/login", "/api/app/version", "/api/agents"]);
+  for (const value of [token, "access.fixture", "refresh.fixture"]) await assert.rejects(read(success(), value), /reflected/);
+  for (const response of [Response.redirect(origin), new Response(null, { status: 401 }),
+    Response.json({ data: { status: "mfa_required" } })]) {
+    paths.length = 0;
+    await assert.rejects(read(response), /Authentication failed/);
+    assert.deepEqual(paths, ["/api/auth/login"]);
+  }
 });

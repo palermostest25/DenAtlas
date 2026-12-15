@@ -14,9 +14,15 @@ export function scope(origin: string, datasets: unknown) {
   return { endpoint: "wss" + origin.slice(5) + "/api/current", datasets: [...new Set<string>(datasets)] };
 }
 
-export async function* inventory(account: string, token: string, approved: string[], call: Rpc) {
+export async function* inventory(account: string, token: string, approved: string[], call: Rpc, username?: string) {
   const source = "truenas:" + id(account);
-  if (!token.trim() || await call("auth.login_with_api_key", [token]) !== true) throw Error("Authentication failed");
+  if (!token.trim() || (username && !username.trim())) throw Error("Missing credential");
+  const authenticated = username
+    ? row(await call("auth.login_ex", [{
+        mechanism: "PASSWORD_PLAIN", username, password: token, login_options: { user_info: false },
+      }])).response_type === "SUCCESS"
+    : await call("auth.login_with_api_key", [token]) === true;
+  if (!authenticated) throw Error("Authentication failed");
   for (const dataset of approved) {
     const result = rows(await call("pool.dataset.query", [
       [["id", "=", dataset]],
@@ -57,7 +63,7 @@ async function main() {
       if (reply.jsonrpc !== "2.0" || reply.id !== id || reply.error) throw Error("RPC failed");
       return reply.result;
     };
-    for await (const item of inventory(process.argv[2], process.env.DENATLAS_TRUENAS_TOKEN ?? "", datasets, call)) {
+    for await (const item of inventory(process.argv[2], process.env.DENATLAS_TRUENAS_TOKEN ?? "", datasets, call, process.env.TRUENAS_USERNAME)) {
       if (!process.stdout.write(JSON.stringify(item) + "\n")) await once(process.stdout, "drain");
     }
   } finally {

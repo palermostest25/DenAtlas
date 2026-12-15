@@ -196,7 +196,7 @@ export function undo(db: Connection, owner: string, id: string) {
 }
 
 const stop = new Set(
-  "what when where was the that thing i my to for it do a of and with me already have which is in on site website".split(
+  "what when where was the that thing i my to for it do a of and with me already have which is in on site website an are about can could did does you please show find get tell give recall remember search look up saved save bookmark bookmarks bookmarked links link tagged tags capture captures captured from were this those these there how who we our had has any some again".split(
     " ",
   ),
 );
@@ -240,39 +240,71 @@ export function recall(
     ORDER BY ${search ? "rank," : ""} receipt.createdAt DESC, evidence.rowid DESC LIMIT 120`)
     .all(owner, ...(search ? [match] : [])) as AtlasRecord[];
   const literal = query.trim().toLowerCase();
-  const bookmarks = !includeBookmarks
-    ? []
-    : (db
-        .prepare(`SELECT bookmarks.id,coalesce(bookmarks.title,link.title,link.url,substr(note.text,1,100),'Bookmark') title,
-    link.url,substr(coalesce(note.text,link.description,bookmarks.summary,''),1,4000) text,
-    coalesce(bookmarks.source,'Bookmark') source,strftime('%Y-%m-%dT%H:%M:%SZ',bookmarks.lastSavedAt,'unixepoch') createdAt,
-    bookmarks.note why,NULL receiptId,1 observations FROM bookmarks
-    LEFT JOIN bookmarkLinks link ON link.id=bookmarks.id LEFT JOIN bookmarkTexts note ON note.id=bookmarks.id
-    WHERE bookmarks.userId=? ${literal ? "AND instr(lower(coalesce(bookmarks.title,'')||' '||coalesce(link.title,'')||' '||coalesce(link.url,'')||' '||coalesce(note.text,'')||' '||coalesce(bookmarks.note,'')),?)>0" : ""}
-    ORDER BY bookmarks.lastSavedAt DESC LIMIT 30`)
-        .all(owner, ...(literal ? [literal] : [])) as AtlasRecord[]);
-  const ranked = [...rows, ...bookmarks]
-    .map((record) => {
-      const body = [
-        record.title,
-        record.text,
-        record.why,
-        record.url,
-        record.source,
-      ]
-        .join(" ")
-        .toLowerCase();
-      const score =
-        (literal && body.includes(literal) ? 100 : 0) +
-        expanded.filter((group) => group.some((term) => body.includes(term)))
-          .length;
-      return { record, score };
-    })
-    .sort(
-      (left, right) =>
-        right.score - left.score ||
-        right.record.createdAt.localeCompare(left.record.createdAt),
+  // Tokens contain only letters and numbers. Match word prefixes like Atlas FTS
+  // so short terms such as "ai" don't match the middle of "email".
+  const patterns = expanded.map(
+    (group) => new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${group.join("|")})`, "u"),
+  );
+  function score(body: string) {
+    const lower = body.toLowerCase();
+    let matches = 0;
+    for (const pattern of patterns) {
+      if (pattern.test(lower)) matches++;
+    }
+    return matches && lower.includes(literal) ? 100 + matches : matches;
+  }
+  const ranked = rows.map((record) => ({
+    record,
+    score: score(
+      [record.title, record.text, record.why, record.url, record.source].join(
+        " ",
+      ),
+    ),
+  }));
+  function compare(
+    left: (typeof ranked)[number],
+    right: (typeof ranked)[number],
+  ) {
+    return (
+      right.score - left.score ||
+      right.record.createdAt.localeCompare(left.record.createdAt)
     );
+  }
+  if (includeBookmarks) {
+    // Karakeep bookmarks have no local FTS index. Stream this owner's metadata
+    // and keep only the best 30, so older exact hits survive broad queries.
+    const candidates = db
+      .prepare(`SELECT bookmarks.id,coalesce(bookmarks.title,link.title,link.url,substr(note.text,1,100),'Bookmark') title,
+      link.url,substr(coalesce(note.text,link.description,bookmarks.summary,''),1,4000) text,
+      coalesce(bookmarks.source,'Bookmark') source,strftime('%Y-%m-%dT%H:%M:%SZ',bookmarks.lastSavedAt,'unixepoch') createdAt,
+      bookmarks.note why,NULL receiptId,1 observations,
+      ${
+        literal
+          ? `concat_ws(' ',bookmarks.title,link.title,link.url,note.text,bookmarks.note,
+        link.description,bookmarks.summary,
+        (SELECT group_concat(tag.name,' ') FROM tagsOnBookmarks attached
+         JOIN bookmarkTags tag ON tag.id=attached.tagId
+         WHERE attached.bookmarkId=bookmarks.id AND tag.userId=bookmarks.userId))`
+          : "''"
+      } searchable
+      FROM bookmarks
+      LEFT JOIN bookmarkLinks link ON link.id=bookmarks.id LEFT JOIN bookmarkTexts note ON note.id=bookmarks.id
+      WHERE bookmarks.userId=? ORDER BY bookmarks.lastSavedAt DESC
+      ${literal ? "" : "LIMIT 30"}`)
+      .iterate(owner) as Iterable<AtlasRecord & { searchable: string }>;
+    const best: typeof ranked = [];
+    for (const candidate of candidates) {
+      const relevance = score(candidate.searchable);
+      if (literal && !relevance) continue;
+      if (best.length === 30 && relevance <= best[29].score) continue;
+      const { searchable: _, ...record } = candidate;
+      best.push({ record, score: relevance });
+      best.sort(compare);
+      if (best.length > 30) best.pop();
+    }
+    ranked.push(...best);
+  }
+  ranked.sort(compare);
   const unique = new Map<string, AtlasRecord>();
   for (const { record } of ranked) {
     if (record.url && !/^https?:\/\//i.test(record.url)) record.url = null;

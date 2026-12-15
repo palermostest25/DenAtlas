@@ -6,7 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { capture, exportCaptures, history, recall, undo } from "../packages/db/atlas.ts";
+import {
+  capture,
+  exportCaptures,
+  history,
+  recall,
+  undo,
+} from "../packages/db/atlas.ts";
 import {
   clearConversation,
   conversation,
@@ -29,21 +35,30 @@ function fixture() {
   );
   return db;
 }
-test("portable capture backups are owner-scoped and replay without duplicate observations",()=>{
-  const db=fixture();
-  const destination=fixture();
+test("portable capture backups are owner-scoped and replay without duplicate observations", () => {
+  const db = fixture();
+  const destination = fixture();
   try {
-    for(let i=0;i<105;i++)capture(db,"one",{requestId:randomUUID(),text:"fixture "+i,why:"context"},"2025-01-01T00:00:00.000Z");
-    capture(db,"two",{requestId:randomUUID(),text:"other owner"});
-    const rows=[...exportCaptures(db,"one")];
-    assert.equal(rows.length,105);
-    for(const line of rows){
-      const {createdAt,...item}=JSON.parse(line);
-      capture(destination,"two",item,createdAt);
-      capture(destination,"two",item,createdAt);
+    for (let i = 0; i < 105; i++)
+      capture(
+        db,
+        "one",
+        { requestId: randomUUID(), text: "fixture " + i, why: "context" },
+        "2025-01-01T00:00:00.000Z",
+      );
+    capture(db, "two", { requestId: randomUUID(), text: "other owner" });
+    const rows = [...exportCaptures(db, "one")];
+    assert.equal(rows.length, 105);
+    for (const line of rows) {
+      const { createdAt, ...item } = JSON.parse(line);
+      capture(destination, "two", item, createdAt);
+      capture(destination, "two", item, createdAt);
     }
-    assert.deepEqual([...exportCaptures(destination,"two")],rows);
-  }finally{db.close();destination.close()}
+    assert.deepEqual([...exportCaptures(destination, "two")], rows);
+  } finally {
+    db.close();
+    destination.close();
+  }
 });
 test("upgrade a copy of upstream seed without changing bookmark counts", () => {
   const dir = mkdtempSync(join(tmpdir(), "atlas-"));
@@ -240,4 +255,63 @@ test("10k imported links, repeated sync and labelled local top five", () => {
   });
   assert.ok(hits >= 27);
   db.close();
+});
+
+test("natural questions rank saved bookmarks and captures by meaningful terms", () => {
+  const db = fixture();
+  try {
+    db.exec(`
+      INSERT INTO bookmarks(id,userId,createdAt,lastSavedAt,title,summary) VALUES
+        ('old','one',1,1,'Control panel','Hosted services'),
+        ('private','two',2,2,'Hosted Docker','Private service'),
+        ('exact','one',3,3,'Docker management',NULL),
+        ('email','one',4,4,'Email setup',NULL);
+      INSERT INTO bookmarkLinks(id,url,description) VALUES ('old','https://panel.example','Container dashboard');
+      INSERT INTO bookmarkTags(id,userId,createdAt,name) VALUES
+        ('tag','one',1,'Homelab'), ('foreign','two',1,'Confidential');
+      INSERT INTO tagsOnBookmarks(bookmarkId,tagId) VALUES ('old','tag'),('old','foreign');
+      WITH RECURSIVE n(i) AS (VALUES(10) UNION ALL SELECT i+1 FROM n WHERE i<100)
+      INSERT INTO bookmarks(id,userId,createdAt,lastSavedAt,title)
+        SELECT 'recent'||i,'one',i,i,'Hosted service' FROM n;
+    `);
+    capture(db, "one", {
+      requestId: randomUUID(),
+      text: "Docker remote management",
+    });
+    capture(db, "one", {
+      requestId: randomUUID(),
+      text: "Saved bookmarks about websites",
+    });
+    const question =
+      "Can you find the bookmarks I saved about my deployed containers?";
+    const matches = recall(db, "one", question);
+    assert.equal(matches[0]?.id, "old");
+    assert.equal(matches.length, 30);
+    assert.equal(recall(db, "one", "Docker management")[0].id, "exact");
+    assert.deepEqual(
+      recall(db, "one", "Show me my saved links tagged homelab").map(
+        (row) => row.id,
+      ),
+      ["old"],
+    );
+    assert.deepEqual(recall(db, "one", "confidential"), []);
+    assert.deepEqual(recall(db, "one", "AI"), []);
+    assert.equal("searchable" in matches[0], false);
+    assert.deepEqual(
+      recall(db, "one", "private service").filter(
+        (row) => row.id === "private",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      recall(db, "one", question, false).map((row) => row.text),
+      ["Docker remote management"],
+    );
+    assert.deepEqual(
+      recall(db, "one", "What did I save about xylophonemissing?"),
+      [],
+    );
+  } finally {
+    db.close();
+  }
 });

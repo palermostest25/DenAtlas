@@ -26,3 +26,26 @@ test("TrueNAS emits only requested filesystem identities and refuses extra rows"
   await assert.rejects(read([{ ...entry, mountpoint: "/mnt/other" }]));
   await assert.rejects(read([]));
 });
+
+test("TrueNAS password login requires explicit success before scoped queries", async () => {
+  for (const response_type of ["SUCCESS", "OTP_REQUIRED", "AUTH_ERR", "REDIRECT", "EXPIRED"]) {
+    const methods: string[] = [];
+    const result = Array.fromAsync(inventory("lab", "fixture", ["pool"], async (method, params) => {
+      methods.push(method);
+      if (method === "auth.login_ex") {
+        assert.deepEqual(params, [{ mechanism: "PASSWORD_PLAIN", username: "reader",
+          password: "fixture", login_options: { user_info: false } }]);
+        return { response_type };
+      }
+      assert.deepEqual(params[0], [["id", "=", "pool"]]);
+      return [{ id: "pool", type: "FILESYSTEM", mountpoint: "/mnt/pool" }];
+    }, "reader"));
+    if (response_type === "SUCCESS") {
+      assert.equal((await result).length, 1);
+      assert.deepEqual(methods, ["auth.login_ex", "pool.dataset.query"]);
+    } else {
+      await assert.rejects(result, /Authentication failed/);
+      assert.deepEqual(methods, ["auth.login_ex"]);
+    }
+  }
+});
