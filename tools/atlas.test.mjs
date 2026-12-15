@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { capture, history, recall, undo } from "../packages/db/atlas.ts";
+import { capture, exportCaptures, history, recall, undo } from "../packages/db/atlas.ts";
 import {
   clearConversation,
   conversation,
@@ -29,6 +29,22 @@ function fixture() {
   );
   return db;
 }
+test("portable capture backups are owner-scoped and replay without duplicate observations",()=>{
+  const db=fixture();
+  const destination=fixture();
+  try {
+    for(let i=0;i<105;i++)capture(db,"one",{requestId:randomUUID(),text:"fixture "+i,why:"context"},"2025-01-01T00:00:00.000Z");
+    capture(db,"two",{requestId:randomUUID(),text:"other owner"});
+    const rows=[...exportCaptures(db,"one")];
+    assert.equal(rows.length,105);
+    for(const line of rows){
+      const {createdAt,...item}=JSON.parse(line);
+      capture(destination,"two",item,createdAt);
+      capture(destination,"two",item,createdAt);
+    }
+    assert.deepEqual([...exportCaptures(destination,"two")],rows);
+  }finally{db.close();destination.close()}
+});
 test("upgrade a copy of upstream seed without changing bookmark counts", () => {
   const dir = mkdtempSync(join(tmpdir(), "atlas-"));
   try {

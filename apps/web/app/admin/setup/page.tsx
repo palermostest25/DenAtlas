@@ -47,6 +47,87 @@ async function request(body?: unknown) {
   return res.json();
 }
 
+function Restore() {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [progress, setProgress] = useState("");
+  const [running, setRunning] = useState(false);
+  async function restore(file: File) {
+    setRunning(true);
+    let total = 0;
+    try {
+      const reader = file
+        .stream()
+        .pipeThrough(new TextDecoderStream("utf-8", { fatal: true }))
+        .getReader();
+      let rest = "";
+      let records: unknown[] = [];
+      let bytes = 0;
+      async function flush() {
+        if (!records.length) return;
+        await request({ action: "restore", records });
+        total += records.length;
+        records = [];
+        bytes = 0;
+      }
+      try {
+        while (true) {
+          const { value = "", done } = await reader.read();
+          const lines = (rest + value).split("\n");
+          rest = done ? "" : lines.pop()!;
+          if (rest.length > 250000) throw Error("Invalid line");
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const length = new TextEncoder().encode(line).length;
+            if (records.length >= 100 || bytes + length > 490000) await flush();
+            records.push(JSON.parse(line));
+            bytes += length + 1;
+          }
+          if (done) break;
+        }
+        await flush();
+      } finally {
+        await reader.cancel();
+      }
+      setProgress(t("atlas.import_result", { total }));
+    } catch {
+      setProgress(t("atlas.recover_error", { total }));
+    } finally {
+      setRunning(false);
+      void client.invalidateQueries({ queryKey: ["atlas"] });
+    }
+  }
+  return (
+    <details className="rounded-xl border p-4 text-sm">
+      <summary className="cursor-pointer font-medium">
+        {t("atlas.recover")}
+      </summary>
+      <p className="my-3 text-muted-foreground">{t("atlas.recover_hint")}</p>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const file = new FormData(e.currentTarget).get("backup");
+          if (file instanceof File) void restore(file);
+        }}
+      >
+        <Input
+          type="file"
+          accept=".jsonl"
+          name="backup"
+          aria-label={t("atlas.recover")}
+          required
+          disabled={running}
+        />
+        <Button type="submit" disabled={running}>
+          {t("atlas.recover")}
+        </Button>
+        <p role="status">{running ? t("atlas.recover_progress") : progress}</p>
+      </form>
+    </details>
+  );
+}
+
 export default function Setup() {
   const { t } = useTranslation();
   const client = useQueryClient();
@@ -273,6 +354,7 @@ export default function Setup() {
             </Link>
           ))}
         </div>
+        <Restore />
       </section>
     </main>
   );

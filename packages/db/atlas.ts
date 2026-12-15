@@ -96,7 +96,37 @@ function extract(owner: string, input: Capture) {
   return { entries, tasks };
 }
 
-export function capture(db: Connection, owner: string, input: Capture) {
+export function* exportCaptures(db: Connection, owner: string) {
+  const statement =
+    db.prepare(`SELECT rowid AS cursor,requestId,raw AS text,why,source,externalId,account,createdAt
+    FROM atlasReceipts WHERE owner=? AND rowid>? AND rowid<=? ORDER BY rowid LIMIT 100`);
+  const { end } = db
+    .prepare("SELECT coalesce(max(rowid),0) AS end FROM atlasReceipts")
+    .get() as { end: number };
+  let cursor = 0;
+  while (cursor < end) {
+    const rows = statement.all(owner, cursor, end) as (Capture & {
+      cursor: number;
+      createdAt: string;
+    })[];
+    if (!rows.length) return;
+    for (const { cursor: next, ...record } of rows) {
+      cursor = next;
+      yield (
+        JSON.stringify(record, (_key, value) =>
+          value === null ? undefined : value,
+        ) + "\n"
+      );
+    }
+  }
+}
+
+export function capture(
+  db: Connection,
+  owner: string,
+  input: Capture,
+  createdAt = new Date().toISOString(),
+) {
   const { entries, tasks } = extract(owner, input);
   const source = input.source ?? "Manual";
   db.exec("BEGIN IMMEDIATE");
@@ -134,7 +164,7 @@ export function capture(db: Connection, owner: string, input: Capture) {
         input.externalId ?? null,
         input.account ?? null,
         JSON.stringify(tasks),
-        new Date().toISOString(),
+        createdAt,
       );
       const insert = db.prepare(
         "INSERT INTO atlasEvidence(owner,receipt,entity,title,url,body) VALUES (?,?,?,?,?,?)",

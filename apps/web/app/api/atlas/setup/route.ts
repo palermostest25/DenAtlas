@@ -39,12 +39,29 @@ async function setup(request: Request) {
     const size = Number(request.headers.get("content-length"));
     if (
       !size ||
-      size > 32000 ||
+      size > 512000 ||
       request.headers.get("content-type") !== "application/json"
     )
       return reply({}, 400);
     const body = z
       .discriminatedUnion("action", [
+        z.strictObject({
+          action: z.literal("restore"),
+          records: z
+            .array(
+              z.strictObject({
+                requestId: z.uuid(),
+                text: z.string().max(32000),
+                why: z.string().max(2000).optional(),
+                source: z.string().min(1).max(128),
+                externalId: z.string().min(1).max(512).optional(),
+                account: z.string().max(128).optional(),
+                createdAt: z.iso.datetime(),
+              }),
+            )
+            .min(1)
+            .max(100),
+        }),
         z.strictObject({
           action: z.literal("save"),
           name: provider,
@@ -56,6 +73,11 @@ async function setup(request: Request) {
         }),
       ])
       .parse(await request.json());
+    if (body.action === "restore") {
+      for (const { createdAt, ...record } of body.records)
+        capture(db.$client, user.id, record, createdAt);
+      return reply({ count: body.records.length });
+    }
     if (body.action === "import") {
       const value = settings(user.id)[body.name];
       if (!value) return reply({}, 409);

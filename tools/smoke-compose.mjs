@@ -24,3 +24,20 @@ assert.deepEqual(await current.json(),{assistant:{origin:"https://example.org/v1
 assert.equal((await post(endpoint,{action:"remove",name:"assistant"})).status,200);
 assert.equal((await signup()).status,403);
 console.log("Compose owner, settings, session and registration lock survived recreation.");
+const sample={requestId:randomUUID(),source:"Manual",text:"Saved for a recovery drill",createdAt:"2026-01-01T00:00:00.000Z"};
+assert.equal((await post(endpoint,{action:"restore",records:[sample]})).status,200);
+const backup=await post("/api/v1/backups",{});
+assert.equal(backup.status,201);
+const {id}=await backup.json();
+const url=origin+"/api/v1/backups/"+id;
+let status="pending";
+for(let i=0;i<60&&status==="pending";i++){
+  await new Promise(resolve=>setTimeout(resolve,1500));
+  status=(await(await fetch(url,{headers})).json()).status;
+}
+assert.equal(status,"success");
+const zip=await fetch(url+"/download",{headers});
+assert.equal(zip.status,200);
+const line=execFileSync("python3",["-c","import io,sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('denatlas-captures.jsonl'))"],{input:Buffer.from(await zip.arrayBuffer())});
+assert.deepEqual(JSON.parse(line.toString()),sample);
+console.log("Worker ZIP contains the recovered capture and original observation date.");

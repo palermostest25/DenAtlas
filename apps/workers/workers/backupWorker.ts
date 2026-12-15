@@ -3,6 +3,7 @@ import { createWriteStream } from "node:fs";
 import { stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { createId } from "@paralleldrive/cuid2";
 import archiver from "archiver";
 import { and, eq, inArray } from "drizzle-orm";
@@ -10,6 +11,7 @@ import cron from "node-cron";
 
 import type { ZBackupRequest } from "@karakeep/shared-server";
 import { db } from "@karakeep/db";
+import { exportCaptures } from "@karakeep/db/atlas";
 import {
   assets,
   AssetTypes,
@@ -230,7 +232,12 @@ async function run(req: DequeuedJob<ZBackupRequest>) {
 
     // Step 2: Compress the JSON file as zip
     logger.info(`[backup][${jobId}] Compressing JSON file as zip ...`);
-    await createZipArchiveFromFile(tempJsonPath, timestamp, tempZipPath);
+    await createZipArchiveFromFile(
+      tempJsonPath,
+      timestamp,
+      tempZipPath,
+      userId,
+    );
 
     const fileStats = await stat(tempZipPath);
     const compressedSize = fileStats.size;
@@ -421,6 +428,7 @@ async function createZipArchiveFromFile(
   jsonFilePath: string,
   timestamp: string,
   outputPath: string,
+  userId: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const archive = archiver("zip", {
@@ -442,6 +450,11 @@ async function createZipArchiveFromFile(
     // Add the JSON file to the zip (streaming from disk)
     const jsonFileName = `karakeep-backup-${timestamp}.json`;
     archive.file(jsonFilePath, { name: jsonFileName });
+    if (process.env.DENATLAS_PERSONAL === "true") {
+      const records = Readable.from(exportCaptures(db.$client, userId));
+      records.on("error", reject);
+      archive.append(records, { name: "denatlas-captures.jsonl" });
+    }
 
     archive.finalize();
   });
