@@ -32,6 +32,26 @@ it("keeps scoped keys encrypted and requires a new key to change a destination",
     expect(() =>
       save("owner", "assistant", { ...entry, origin: "http://other.example" }),
     ).toThrow();
+    save("owner", "assistant", {
+      ...entry,
+      options: {
+        home: true,
+        expand: true,
+        citations: 5,
+        timeout: 18,
+        tokens: 700,
+        style: "brief",
+        scope: "personal",
+        preference: "quality",
+        fallback: true,
+        additional: "",
+        instructions: "",
+      },
+    } as Parameters<typeof save>[2]);
+    const loaded = settings("owner").assistant;
+    expect(loaded?.options?.ingest).toBe(true);
+    expect(loaded?.options?.schemaPlanning).toBe(true);
+    expect(loaded?.options?.compactContext).toBe(true);
     save("owner", "assistant", null);
     expect(settings("owner")).toEqual({});
   } finally {

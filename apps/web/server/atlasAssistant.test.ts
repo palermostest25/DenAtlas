@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { modelConfig, summarize } from "./atlasAssistant";
+import {
+  buildEvidencePayload,
+  modelConfig,
+  planQuery,
+  summarize,
+} from "./atlasAssistant";
 
 const citation = {
   id: "fixture",
@@ -49,4 +54,80 @@ it("sends only selected evidence, has no tools, and falls back on outage or inva
   expect(JSON.parse(options.body).tools).toBeUndefined();
   expect(await ask()).toBeNull();
   expect(await ask()).toBeNull();
+});
+
+it("plans structured database queries from schema only and builds compact evidence payloads", async () => {
+  const send = vi.fn().mockResolvedValueOnce(
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({
+              terms: ["ai", "proxy", "cheap"],
+              kinds: ["service", "hallucinated_kind"],
+              tags: ["homelab", "nonexistent"],
+              sources: ["Manual"],
+              factKey: "pricing",
+              factValue: "prepaid",
+              intent: "lookup",
+            }),
+          },
+        },
+      ],
+    }),
+  );
+  vi.stubGlobal("fetch", send);
+  const catalog = {
+    totalAtlas: 10,
+    totalBookmarks: 5,
+    totalRecords: 15,
+    indexedCount: 8,
+    rawCount: 2,
+    kinds: [{ name: "service", count: 4 }],
+    tags: [{ name: "homelab", count: 6 }],
+    sources: [{ name: "Manual", count: 10 }],
+    factKeys: [{ name: "pricing", count: 3 }],
+  };
+  const plan = await planQuery(
+    "What cheap AI proxy do I have?",
+    catalog,
+    new AbortController().signal,
+    {
+      base: "https://fixture.example/v1",
+      key: "fixture",
+      host: "fixture.example",
+      model: "fixture",
+    },
+  );
+  expect(plan).toEqual({
+    terms: ["ai", "proxy", "cheap"],
+    kinds: ["service"],
+    tags: ["homelab"],
+    sources: ["Manual"],
+    factKey: "pricing",
+    factValue: "prepaid",
+    intent: "lookup",
+  });
+
+  const compact = buildEvidencePayload(
+    "cheap proxy?",
+    [
+      {
+        ...citation,
+        kind: "service",
+        summary:
+          "Affordable OpenAI-compatible inference gateway with prepaid credit and multiple model providers.",
+        tags: ["ai", "proxy"],
+        facts: { pricing: "$1 prepaid" },
+        text: "Very long raw capture dump ".repeat(40),
+      },
+    ],
+    true,
+    { totalInDb: 500, matchedInDb: 3, intent: "lookup" },
+  );
+  expect(compact.payload).not.toContain("Very long raw capture dump");
+  expect(compact.payload).not.toContain(citation.url);
+  expect(compact.payload).toContain("pricing");
+  expect(compact.payload).toContain('"totalInDb":500');
+  expect(compact.sentBytes).toBeLessThan(600);
 });

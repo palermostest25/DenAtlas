@@ -5,12 +5,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/lib/i18n/client";
-import { Check, Loader2, Plus, Undo2, X } from "lucide-react";
+import { Check, Loader2, Plus, Sparkles, Undo2, X } from "lucide-react";
+
+interface StructuredPreview {
+  id: string;
+  title: string;
+  kind: string;
+  summary: string;
+  tags: string[];
+  facts: Record<string, string>;
+}
 
 interface Receipt {
   receiptId: string;
   count: number;
   tasks: string[];
+  aiStatus?: "indexed" | "local" | "raw" | "failed";
+  aiModel?: string | null;
+  aiHost?: string | null;
+  aiFallback?: boolean;
+  records?: StructuredPreview[];
 }
 
 interface Draft {
@@ -32,9 +46,13 @@ function remember(key: string, draft?: Draft) {
 
 export default function AtlasCapture({
   userId,
+  aiAvailable,
+  aiIngestDefault,
   onChange,
 }: {
   userId: string;
+  aiAvailable?: boolean;
+  aiIngestDefault?: boolean;
   onChange: () => void;
 }) {
   const { t } = useTranslation();
@@ -42,6 +60,10 @@ export default function AtlasCapture({
   const [draft, setDraft] = useState<Draft>(empty);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [organizeOverride, setOrganizeOverride] = useState<boolean | null>(
+    null,
+  );
+  const organize = organizeOverride ?? aiIngestDefault ?? true;
   const [receipt, setReceipt] = useState<Receipt>();
   const [message, setMessage] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
@@ -80,18 +102,28 @@ export default function AtlasCapture({
     setBusy(true);
     setMessage("");
     try {
-      const body: Draft | { receiptId?: string } = undo
-        ? { receiptId: receipt?.receiptId }
-        : { ...draft, requestId: draft.requestId ?? crypto.randomUUID() };
+      const useAi = Boolean(aiAvailable && organize);
+      const body: (Draft & { organize?: boolean }) | { receiptId?: string } =
+        undo
+          ? { receiptId: receipt?.receiptId }
+          : {
+              ...draft,
+              requestId: draft.requestId ?? crypto.randomUUID(),
+              ...(aiAvailable ? { organize: useAi } : {}),
+            };
       if ("text" in body) {
-        setDraft(body);
-        remember(key, body);
+        setDraft({ text: body.text, why: body.why, requestId: body.requestId });
+        remember(key, {
+          text: body.text,
+          why: body.why,
+          requestId: body.requestId,
+        });
       }
       const response = await fetch("/api/atlas", {
         method: undo ? "DELETE" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(useAi ? 60000 : 30000),
       });
       const result = await response.json();
       if (!response.ok) {
@@ -133,7 +165,7 @@ export default function AtlasCapture({
       </Button>
       {open && (
         <form
-          className="col-span-full space-y-2 rounded-xl border bg-background p-3 shadow-sm"
+          className="col-span-full space-y-2.5 rounded-xl border bg-background p-3 shadow-sm"
           onSubmit={(event) => {
             event.preventDefault();
             void submit(false);
@@ -173,9 +205,28 @@ export default function AtlasCapture({
               aria-keyshortcuts="Control+Enter Meta+Enter"
             >
               {busy && <Loader2 className="size-4 motion-safe:animate-spin" />}
-              {draft.requestId ? t("actions.retry") : t("actions.save")}
+              {busy && aiAvailable && organize
+                ? t("atlas.organizing")
+                : draft.requestId
+                  ? t("actions.retry")
+                  : t("actions.save")}
             </Button>
           </div>
+          {aiAvailable && (
+            <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={organize}
+                disabled={busy}
+                onChange={(event) => setOrganizeOverride(event.target.checked)}
+              />
+              <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                <Sparkles className="size-3.5 text-teal-700 dark:text-teal-300" />
+                {t("atlas.ingest_toggle")}
+              </span>
+              <span>{t("atlas.ingest_hint")}</span>
+            </label>
+          )}
         </form>
       )}
       <div
@@ -183,15 +234,22 @@ export default function AtlasCapture({
         className="col-span-full space-y-2 text-sm [overflow-wrap:anywhere] empty:hidden"
       >
         {receipt && (
-          <div className="rounded-lg bg-muted px-3 py-2">
-            <div className="flex items-center gap-2">
+          <div className="space-y-2 rounded-lg bg-muted px-3 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <Check
                 aria-hidden
                 className="size-4 text-teal-700 dark:text-teal-400"
               />
-              <span className="flex-1">
+              <span className="flex-1 font-medium">
                 {t("atlas.saved", { count: receipt.count })}
               </span>
+              {receipt.aiStatus === "indexed" && receipt.aiModel && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-teal-100 px-2 py-0.5 text-xs font-medium text-teal-900 dark:bg-teal-950 dark:text-teal-200">
+                  <Sparkles className="size-3" />
+                  {receipt.aiFallback ? `${t("atlas.backup_used")} · ` : ""}
+                  {t("atlas.organized_by", { model: receipt.aiModel })}
+                </span>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -202,8 +260,65 @@ export default function AtlasCapture({
                 {t("actions.undo")}
               </Button>
             </div>
+            {receipt.aiStatus === "local" && (
+              <p className="text-xs text-muted-foreground">
+                {t("atlas.saved_local")}
+              </p>
+            )}
+            {receipt.aiStatus === "failed" && (
+              <p className="text-xs text-muted-foreground">
+                {t("atlas.saved_raw_fallback")}
+              </p>
+            )}
+            {receipt.aiStatus === "indexed" &&
+              receipt.records &&
+              receipt.records.length > 0 && (
+                <div className="space-y-1.5 border-t pt-2 text-xs">
+                  {receipt.records.slice(0, 3).map((rec) => (
+                    <div key={rec.id} className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-background px-1.5 py-0.5 font-medium capitalize text-teal-800 dark:text-teal-300">
+                          {rec.kind}
+                        </span>
+                        <span className="font-medium text-foreground">
+                          {rec.title}
+                        </span>
+                      </div>
+                      {rec.summary && (
+                        <p className="text-muted-foreground">{rec.summary}</p>
+                      )}
+                      {(rec.tags.length > 0 ||
+                        Object.keys(rec.facts).length > 0) && (
+                        <div className="flex flex-wrap gap-1">
+                          {rec.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded bg-background px-1.5 py-0.5 text-muted-foreground"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                          {Object.entries(rec.facts)
+                            .slice(0, 4)
+                            .map(([k, v]) => (
+                              <span
+                                key={k}
+                                className="rounded border bg-background px-1.5 py-0.5 text-muted-foreground"
+                              >
+                                <strong className="font-medium text-foreground">
+                                  {k}:
+                                </strong>{" "}
+                                {v}
+                              </span>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             {receipt.tasks.length > 0 && (
-              <div className="mt-2">
+              <div className="border-t pt-2">
                 <p className="font-medium">{t("atlas.tasks")}</p>
                 <ul className="list-inside list-disc">
                   {receipt.tasks.map((task, index) => (

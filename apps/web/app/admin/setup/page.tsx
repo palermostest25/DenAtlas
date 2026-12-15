@@ -19,7 +19,9 @@ import {
   GitBranch,
   HardDrive,
   ListChecks,
+  LoaderCircle,
   Server,
+  Sparkles,
 } from "lucide-react";
 
 const sources = [
@@ -152,6 +154,50 @@ export default function Setup() {
   const [login, setLogin] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [organizing, setOrganizing] = useState(false);
+  const [dbStatus, setDbStatus] = useState("");
+  const { data: catalog } = useQuery<{
+    totalRecords: number;
+    indexedCount: number;
+    rawCount: number;
+    tags: { name: string; count: number }[];
+    factKeys: { name: string; count: number }[];
+  }>({
+    queryKey: ["atlas-catalog-setup"],
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const res = await fetch("/api/atlas?catalog", { cache: "no-store" });
+      if (!res.ok) throw Error();
+      return res.json();
+    },
+  });
+  async function organizeRaw() {
+    if (organizing) return;
+    setOrganizing(true);
+    setDbStatus("");
+    try {
+      const res = await fetch("/api/atlas?organize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batch: true, limit: 10 }),
+      });
+      if (!res.ok) throw Error();
+      const result = await res.json();
+      setDbStatus(
+        t("atlas.organize_done", {
+          indexed: result.indexed,
+          remaining: result.remaining,
+        }),
+      );
+      void client.invalidateQueries({ queryKey: ["atlas-catalog-setup"] });
+      void client.invalidateQueries({ queryKey: ["atlas"] });
+    } catch {
+      setDbStatus(t("atlas.organize_error"));
+    } finally {
+      setOrganizing(false);
+    }
+  }
   async function update(
     name: Provider,
     action: "import" | "remove" | "save",
@@ -426,6 +472,43 @@ export default function Setup() {
             </Link>
           ))}
         </div>
+        {catalog && (
+          <div className="space-y-2.5 rounded-xl border p-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{t("atlas.db_panel")}</span>
+              {data?.assistant && catalog.rawCount > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={organizing}
+                  onClick={() => void organizeRaw()}
+                >
+                  {organizing ? (
+                    <LoaderCircle className="size-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="size-4 text-teal-700 dark:text-teal-400" />
+                  )}
+                  {t("atlas.organize_raw", { count: catalog.rawCount })}
+                </Button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {t("atlas.db_panel_stats", {
+                total: catalog.totalRecords,
+                indexed: catalog.indexedCount,
+                raw: catalog.rawCount,
+                tags: catalog.tags.length,
+                facts: catalog.factKeys.length,
+              })}
+            </p>
+            {dbStatus && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {dbStatus}
+              </p>
+            )}
+          </div>
+        )}
         <Restore />
       </section>
     </main>

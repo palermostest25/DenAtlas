@@ -8,10 +8,17 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   capture,
+  databaseCatalog,
   exportCaptures,
+  getEvidenceById,
   history,
+  queryDatabase,
+  receiptEntries,
   recall,
+  saveStructure,
+  splitNoteReceipt,
   undo,
+  unindexedEvidence,
 } from "../packages/db/atlas.ts";
 import {
   clearConversation,
@@ -311,6 +318,136 @@ test("natural questions rank saved bookmarks and captures by meaningful terms", 
       recall(db, "one", "What did I save about xylophonemissing?"),
       [],
     );
+  } finally {
+    db.close();
+  }
+});
+
+test("structured knowledge database: tags, facts, FTS aliases, facets, split notes and cascading undo", () => {
+  const db = fixture();
+  try {
+    const saved = capture(db, "one", {
+      requestId: randomUUID(),
+      text: "AIHubMix https://aihubmix.example cheap proxy with $1 credit",
+      why: "Testing gateways",
+    });
+    const info = receiptEntries(db, "one", saved.receiptId);
+    assert.equal(info.entries.length, 1);
+    const eid = info.entries[0].evidenceId;
+    assert.equal(unindexedEvidence(db, "one", 10).length, 1);
+
+    const updated = saveStructure(db, "one", eid, {
+      kind: "service",
+      title: "AIHubMix Inference Proxy",
+      summary: "Affordable OpenAI-compatible gateway with prepaid credit.",
+      tags: ["AI", "Homelab", "Proxy"],
+      keywords: ["budget llm", "cheap endpoint"],
+      facts: {
+        Pricing: "$1 prepaid",
+        protocol: "OpenAI-compatible",
+        api_key: "sk-should-be-stripped-1234567890",
+      },
+      status: "indexed",
+      aiModel: "claude-sonnet-5-5",
+    });
+    assert.equal(updated.kind, "service");
+    assert.deepEqual(updated.tags, ["ai", "homelab", "proxy"]);
+    assert.deepEqual(updated.facts, {
+      pricing: "$1 prepaid",
+      protocol: "OpenAI-compatible",
+    });
+    assert.equal(unindexedEvidence(db, "one", 10).length, 0);
+    // Tenant two cannot read or overwrite owner one's structured record
+    assert.equal(getEvidenceById(db, "two", eid), null);
+    assert.equal(
+      saveStructure(db, "two", eid, { title: "Hijacked", kind: "note" }),
+      null,
+    );
+
+    // Search via AI-generated alias, tag filter, kind filter and fact filter
+    assert.equal(
+      queryDatabase(db, "one", { q: "budget llm" }).records[0]?.title,
+      "AIHubMix Inference Proxy",
+    );
+    assert.equal(
+      queryDatabase(db, "one", { kinds: ["service"], tags: ["homelab"] })
+        .records.length,
+      1,
+    );
+    assert.equal(
+      queryDatabase(db, "one", { kinds: ["server"] }).records.length,
+      0,
+    );
+    assert.equal(
+      queryDatabase(db, "one", { factKey: "pricing", factValue: "prepaid" })
+        .records.length,
+      1,
+    );
+    assert.equal(
+      queryDatabase(db, "two", { tags: ["homelab"] }).records.length,
+      0,
+    );
+
+    // Split a multi-topic plain-text brain dump into multiple structured records under one receipt
+    const dump = capture(db, "one", {
+      requestId: randomUUID(),
+      text: "Proxmox runs on 192.168.1.3\nRekordbox DJ backups live on pool/music",
+    });
+    const split = splitNoteReceipt(
+      db,
+      "one",
+      dump.receiptId,
+      [
+        {
+          kind: "server",
+          title: "Proxmox Host",
+          summary: "Primary virtualization server",
+          tags: ["homelab", "proxmox"],
+          facts: { host: "192.168.1.3" },
+          body: "Proxmox runs on 192.168.1.3",
+        },
+        {
+          kind: "file",
+          title: "Rekordbox DJ Backups",
+          summary: "Music backup location on NAS",
+          tags: ["music", "backup"],
+          facts: { path: "pool/music" },
+          body: "Rekordbox DJ backups live on pool/music",
+        },
+      ],
+      "claude-sonnet-5-5",
+      ["Verify monthly DJ backup"],
+    );
+    assert.equal(split.length, 2);
+    const cat = databaseCatalog(db, "one", false);
+    assert.equal(cat.totalAtlas, 3);
+    assert.equal(cat.indexedCount, 3);
+    assert.equal(cat.rawCount, 0);
+    assert.ok(cat.kinds.some((k) => k.name === "server" && k.count === 1));
+    assert.ok(cat.tags.some((t) => t.name === "homelab" && t.count === 2));
+    assert.ok(cat.factKeys.some((f) => f.name === "host" && f.count === 1));
+    assert.equal(
+      queryDatabase(db, "one", { factKey: "host", factValue: "192.168.1.3" })
+        .records[0]?.title,
+      "Proxmox Host",
+    );
+
+    // Undoing both receipts must cleanly cascade across atlasRecords, atlasTags, atlasFacts and atlasIndex
+    assert.equal(undo(db, "one", dump.receiptId), true);
+    assert.equal(undo(db, "one", saved.receiptId), true);
+    for (const table of [
+      "atlasEvidence",
+      "atlasRecords",
+      "atlasTags",
+      "atlasFacts",
+      "atlasIndex",
+    ]) {
+      assert.equal(
+        db.prepare(`SELECT count(*) c FROM ${table}`).get().c,
+        0,
+        `expected ${table} empty after undo`,
+      );
+    }
   } finally {
     db.close();
   }

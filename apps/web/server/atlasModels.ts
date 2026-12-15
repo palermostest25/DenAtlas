@@ -9,6 +9,11 @@ export const isSlot = (name: string): name is Slot =>
 
 export const options = z.strictObject({
   home: z.boolean().default(false),
+  ingest: z.boolean().default(true),
+  splitNotes: z.boolean().default(true),
+  compactContext: z.boolean().default(true),
+  schemaPlanning: z.boolean().default(true),
+  autoTags: z.boolean().default(true),
   expand: z.boolean().default(true),
   citations: z.number().int().min(1).max(12).default(5),
   timeout: z.number().int().min(5).max(60).default(18),

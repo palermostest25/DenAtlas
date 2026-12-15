@@ -1,20 +1,26 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/lib/i18n/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Compass,
   Copy,
+  Database,
   ExternalLink,
   FileText,
+  LayoutList,
   Link2,
+  LoaderCircle,
+  Pencil,
   Search,
   Sparkles,
-  LoaderCircle,
+  Table2,
+  X,
 } from "lucide-react";
 import { useHotkeys } from "react-hotkeys-hook";
 
@@ -22,8 +28,26 @@ import { useDebounce } from "@karakeep/shared-react/hooks/use-debounce";
 
 import AtlasCapture from "./AtlasCapture";
 
+const KINDS = [
+  "service",
+  "tool",
+  "server",
+  "bookmark",
+  "link",
+  "note",
+  "file",
+  "project",
+  "reference",
+  "task",
+  "media",
+  "account",
+  "person",
+  "other",
+] as const;
+
 interface AtlasRecord {
   id: string;
+  evidenceId: number | null;
   title: string;
   url: string | null;
   text: string;
@@ -32,6 +56,66 @@ interface AtlasRecord {
   why: string | null;
   observations: number;
   receiptId: string | null;
+  kind: string;
+  summary: string;
+  tags: string[];
+  facts: Record<string, string>;
+  keywords: string;
+  status: string;
+  aiModel: string | null;
+}
+
+interface Catalog {
+  totalAtlas: number;
+  totalBookmarks: number;
+  totalRecords: number;
+  indexedCount: number;
+  rawCount: number;
+  kinds: { name: string; count: number }[];
+  tags: { name: string; count: number }[];
+  sources: { name: string; count: number }[];
+  factKeys: { name: string; count: number }[];
+}
+
+interface QueryPlan {
+  terms: string[];
+  kinds: string[];
+  tags: string[];
+  sources: string[];
+  factKey: string;
+  factValue: string;
+  intent: string;
+}
+
+interface DbStats {
+  totalInDb: number;
+  matchedInDb: number;
+  sentToAi: number;
+  sentBytes: number;
+  compact: boolean;
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function factsToLines(facts: Record<string, string>) {
+  return Object.entries(facts)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join("\n");
+}
+
+function linesToFacts(text: string) {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const idx = line.indexOf(":");
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return out;
 }
 
 function Evidence({ record }: { record: AtlasRecord }) {
@@ -103,19 +187,182 @@ function Evidence({ record }: { record: AtlasRecord }) {
   );
 }
 
+function RecordEditor({
+  record,
+  onSaved,
+  onClose,
+}: {
+  record: AtlasRecord;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [kind, setKind] = useState(record.kind);
+  const [title, setTitle] = useState(record.title);
+  const [summary, setSummary] = useState(record.summary);
+  const [tagsText, setTagsText] = useState(record.tags.join(", "));
+  const [factsText, setFactsText] = useState(factsToLines(record.facts));
+  const [keywords, setKeywords] = useState(record.keywords);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (!record.evidenceId || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch("/api/atlas", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          evidenceId: record.evidenceId,
+          kind,
+          title: title.trim() || record.title,
+          summary: summary.trim(),
+          tags: tagsText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          facts: linesToFacts(factsText),
+          keywords: keywords.trim(),
+        }),
+      });
+      if (!res.ok) throw new Error();
+      onSaved();
+      onClose();
+    } catch {
+      setError(t("atlas.save_error"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void save(e)}
+      className="mt-2 space-y-2.5 rounded-xl border bg-muted/30 p-3 text-xs"
+    >
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="grid gap-1 font-medium">
+          {t("atlas.record_kind")}
+          <select
+            className="rounded-md border bg-background px-2 py-1.5 text-xs"
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+            disabled={saving}
+          >
+            {KINDS.filter((k) => k !== "bookmark").map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grid gap-1 font-medium sm:col-span-2">
+          {t("atlas.record_title")}
+          <Input
+            className="h-8 text-xs"
+            value={title}
+            maxLength={160}
+            onChange={(e) => setTitle(e.target.value)}
+            disabled={saving}
+          />
+        </label>
+      </div>
+      <label className="grid gap-1 font-medium">
+        {t("atlas.record_summary")}
+        <Textarea
+          rows={2}
+          className="text-xs"
+          value={summary}
+          maxLength={600}
+          onChange={(e) => setSummary(e.target.value)}
+          disabled={saving}
+        />
+      </label>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="grid gap-1 font-medium">
+          {t("atlas.record_tags")}
+          <Input
+            className="h-8 text-xs"
+            value={tagsText}
+            onChange={(e) => setTagsText(e.target.value)}
+            disabled={saving}
+          />
+        </label>
+        <label className="grid gap-1 font-medium">
+          {t("atlas.record_keywords")}
+          <Input
+            className="h-8 text-xs"
+            value={keywords}
+            maxLength={400}
+            onChange={(e) => setKeywords(e.target.value)}
+            disabled={saving}
+          />
+        </label>
+      </div>
+      <label className="grid gap-1 font-medium">
+        {t("atlas.record_facts")}
+        <Textarea
+          rows={2}
+          className="font-mono text-xs"
+          value={factsText}
+          onChange={(e) => setFactsText(e.target.value)}
+          placeholder="host: 192.168.1.10"
+          disabled={saving}
+        />
+      </label>
+      {error && <p className="text-destructive">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="submit" disabled={saving}>
+          {saving && <LoaderCircle className="size-3.5 animate-spin" />}
+          {t("atlas.save_record")}
+        </Button>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          disabled={saving}
+          onClick={onClose}
+        >
+          {t("actions.cancel")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function Result({
   record,
   position,
+  canOrganize,
+  organizingId,
+  onOrganize,
+  onSelectTag,
+  onSelectKind,
+  onSelectFactKey,
+  onUpdated,
 }: {
   record: AtlasRecord;
   position?: number;
+  canOrganize: boolean;
+  organizingId: number | null;
+  onOrganize: (evidenceId: number) => void;
+  onSelectTag: (tag: string) => void;
+  onSelectKind: (kind: string) => void;
+  onSelectFactKey: (key: string) => void;
+  onUpdated: () => void;
 }) {
   const { t } = useTranslation();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
+  const [editing, setEditing] = useState(false);
   const url =
     record.url && /^https?:\/\//i.test(record.url) ? record.url : null;
   const Icon = url ? Link2 : FileText;
   const date = new Date(record.createdAt);
+  const facts = Object.entries(record.facts);
+  const busy = record.evidenceId !== null && organizingId === record.evidenceId;
 
   async function copy() {
     try {
@@ -134,46 +381,98 @@ function Result({
       <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
         <Icon aria-hidden className="size-[18px]" />
       </span>
-      <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-        <h3
-          className="text-base font-semibold leading-snug tracking-tight"
-          dir="auto"
-        >
-          {position !== undefined && (
-            <span className="me-1.5 text-sm text-teal-700 dark:text-teal-300">
-              [{position + 1}]
+      <div className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3
+            className="text-base font-semibold leading-snug tracking-tight"
+            dir="auto"
+          >
+            {position !== undefined && (
+              <span className="me-1.5 text-sm text-teal-700 dark:text-teal-300">
+                [{position + 1}]
+              </span>
+            )}
+            {url ? (
+              <a
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+              >
+                {record.title || url}{" "}
+                <ExternalLink aria-hidden className="inline size-3.5" />
+              </a>
+            ) : !record.receiptId ? (
+              <Link
+                className="hover:underline"
+                href={`/dashboard/preview/${record.id}`}
+              >
+                {record.title}
+              </Link>
+            ) : (
+              record.title || t("common.note")
+            )}
+          </h3>
+          <button
+            type="button"
+            onClick={() => onSelectKind(record.kind)}
+            className="rounded-md bg-teal-50 px-2 py-0.5 text-xs font-medium capitalize text-teal-800 hover:bg-teal-100 dark:bg-teal-950/80 dark:text-teal-300 dark:hover:bg-teal-900"
+          >
+            {record.kind}
+          </button>
+          {record.status === "indexed" && (
+            <span
+              title={record.aiModel ?? undefined}
+              className="inline-flex items-center gap-1 rounded-md border border-teal-700/20 px-1.5 py-0.5 text-[11px] text-teal-800 dark:text-teal-300"
+            >
+              <Sparkles className="size-3" />
+              {t("atlas.status_indexed")}
             </span>
           )}
-          {url ? (
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:underline"
-            >
-              {record.title || url}{" "}
-              <ExternalLink aria-hidden className="inline size-3.5" />
-            </a>
-          ) : !record.receiptId ? (
-            <Link
-              className="hover:underline"
-              href={`/dashboard/preview/${record.id}`}
-            >
-              {record.title}
-            </Link>
-          ) : (
-            record.title || t("common.note")
+          {record.status === "edited" && (
+            <span className="rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              {t("atlas.status_edited")}
+            </span>
           )}
-        </h3>
+        </div>
+        {record.summary && (
+          <p dir="auto" className="text-sm text-muted-foreground">
+            {record.summary}
+          </p>
+        )}
         {record.why && (
           <p dir="auto" className="border-s-2 border-teal-500 ps-2">
             {record.why}
           </p>
         )}
         {url && url !== record.title && (
-          <p className="truncate text-muted-foreground">{url}</p>
+          <p className="truncate text-xs text-muted-foreground">{url}</p>
         )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground">
+        {(record.tags.length > 0 || facts.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+            {record.tags.map((tag) => (
+              <button
+                type="button"
+                key={tag}
+                onClick={() => onSelectTag(tag)}
+                className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/80 hover:bg-muted/80 hover:text-foreground"
+              >
+                #{tag}
+              </button>
+            ))}
+            {facts.map(([k, v]) => (
+              <button
+                type="button"
+                key={k}
+                onClick={() => onSelectFactKey(k)}
+                className="rounded-md border bg-background px-2 py-0.5 text-left text-muted-foreground hover:bg-muted/50"
+              >
+                <span className="font-medium text-foreground">{k}:</span> {v}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-muted-foreground">
           <span className="rounded-md bg-muted px-2 py-0.5 font-medium">
             {record.source}
           </span>
@@ -182,6 +481,13 @@ function Result({
           </time>
           <span>{t("atlas.observations", { count: record.observations })}</span>
         </div>
+        {editing && record.evidenceId !== null && (
+          <RecordEditor
+            record={record}
+            onSaved={onUpdated}
+            onClose={() => setEditing(false)}
+          />
+        )}
         <Evidence record={record} />
         <span
           role="status"
@@ -191,15 +497,44 @@ function Result({
           {copyStatus === "failed" && t("atlas.copy_error")}
         </span>
       </div>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`${t("actions.copy")}: ${record.title}`}
-        onClick={copy}
-        onBlur={() => setCopyStatus(undefined)}
-      >
-        <Copy aria-hidden className="size-4" />
-      </Button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {canOrganize && record.evidenceId !== null && (
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={organizingId !== null}
+            aria-label={`${t("atlas.organize_one")}: ${record.title}`}
+            title={t("atlas.organize_one")}
+            onClick={() => onOrganize(record.evidenceId!)}
+          >
+            {busy ? (
+              <LoaderCircle aria-hidden className="size-4 animate-spin" />
+            ) : (
+              <Sparkles aria-hidden className="size-4" />
+            )}
+          </Button>
+        )}
+        {record.evidenceId !== null && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`${t("atlas.edit_record")}: ${record.title}`}
+            title={t("atlas.edit_record")}
+            onClick={() => setEditing(!editing)}
+          >
+            <Pencil aria-hidden className="size-4" />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`${t("actions.copy")}: ${record.title}`}
+          onClick={copy}
+          onBlur={() => setCopyStatus(undefined)}
+        >
+          <Copy aria-hidden className="size-4" />
+        </Button>
+      </div>
     </li>
   );
 }
@@ -216,20 +551,67 @@ export default function AtlasHome({
   const search = useRef<HTMLInputElement>(null);
   const [term, setTerm] = useState("");
   const [source, setSource] = useState("");
+  const [kind, setKind] = useState("");
+  const [tag, setTag] = useState("");
+  const [factKey, setFactKey] = useState("");
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("relevance");
+  const [view, setView] = useState<"cards" | "table">("cards");
+  const [editingTableId, setEditingTableId] = useState<number | null>(null);
   const [limit, setLimit] = useState(4);
+  const [organizingId, setOrganizingId] = useState<number | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [dbNotice, setDbNotice] = useState("");
   const query = useDebounce(term.trim(), 250);
+
+  const hasFilters = Boolean(kind || tag || source || factKey || status);
+
+  const { data: catalog } = useQuery<Catalog>({
+    queryKey: ["atlas-catalog", userId],
+    staleTime: 10000,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/api/atlas?catalog", {
+        signal,
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(res.statusText);
+      return res.json();
+    },
+  });
+
   const {
     data = [],
     isPending,
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["atlas", userId, query],
+    queryKey: [
+      "atlas",
+      userId,
+      query,
+      kind,
+      tag,
+      source,
+      factKey,
+      status,
+      sort,
+    ],
     queryFn: async ({ signal }): Promise<AtlasRecord[]> => {
-      const response = await fetch(
-        `/api/atlas?q=${encodeURIComponent(query)}`,
-        { signal, cache: "no-store" },
-      );
+      const params = new URLSearchParams();
+      if (query) params.set("q", query);
+      if (kind) params.set("kind", kind);
+      if (tag) params.set("tag", tag);
+      if (source) params.set("source", source);
+      if (factKey) params.set("factKey", factKey);
+      if (status) params.set("status", status);
+      if (sort !== "relevance") params.set("sort", sort);
+      params.set("limit", "60");
+      const response = await fetch(`/api/atlas?${params.toString()}`, {
+        signal,
+        cache: "no-store",
+      });
       if (!response.ok) throw new Error(response.statusText);
       return (await response.json()).records;
     },
@@ -237,8 +619,11 @@ export default function AtlasHome({
     networkMode: "always",
     gcTime: 0,
   });
+
   const { data: ai } = useQuery<{
     enabled: boolean;
+    ingest: boolean;
+    hasModels: boolean;
     hosts: string[];
     expand: boolean;
   }>({
@@ -253,11 +638,14 @@ export default function AtlasHome({
       return r.json();
     },
   });
+
   const [local, setLocal] = useState(false);
   const [working, setWorking] = useState(false);
   const [smart, setSmart] = useState<{
     records?: AtlasRecord[];
     terms?: string;
+    plan?: QueryPlan | null;
+    dbStats?: DbStats;
     answer?: string;
     model?: string;
     host?: string;
@@ -267,12 +655,19 @@ export default function AtlasHome({
   }>();
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
+
+  function refreshAll() {
+    void client.invalidateQueries({ queryKey: ["atlas", userId] });
+    void client.invalidateQueries({ queryKey: ["atlas-catalog", userId] });
+  }
+
   function cancel() {
     current.current?.abort();
     current.current = null;
     setWorking(false);
     setSmart(undefined);
   }
+
   async function ask() {
     if (!term.trim() || !ai?.enabled || local || working) return;
     cancel();
@@ -284,7 +679,13 @@ export default function AtlasHome({
         method: "POST",
         signal: ctrl.signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: term.trim(), source }),
+        body: JSON.stringify({
+          question: term.trim(),
+          source,
+          kind,
+          tag,
+          factKey,
+        }),
       });
       if (!r.ok) throw Error();
       const reply = await r.json();
@@ -298,17 +699,82 @@ export default function AtlasHome({
       }
     }
   }
+
+  async function organizeOne(evidenceId: number) {
+    if (organizingId !== null || batchBusy) return;
+    setOrganizingId(evidenceId);
+    setDbNotice("");
+    try {
+      const res = await fetch("/api/atlas?organize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ evidenceId }),
+      });
+      if (!res.ok) throw new Error();
+      const result = await res.json();
+      if (result.status === "indexed" && result.model) {
+        setDbNotice(t("atlas.organized_by", { model: result.model }));
+      } else if (result.status === "local") {
+        setDbNotice(t("atlas.saved_local"));
+      } else {
+        setDbNotice(t("atlas.organize_error"));
+      }
+      refreshAll();
+    } catch {
+      setDbNotice(t("atlas.organize_error"));
+    } finally {
+      setOrganizingId(null);
+    }
+  }
+
+  async function organizeBatch() {
+    if (batchBusy || organizingId !== null) return;
+    setBatchBusy(true);
+    setDbNotice("");
+    try {
+      const res = await fetch("/api/atlas?organize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batch: true, limit: 5 }),
+      });
+      if (!res.ok) throw new Error();
+      const result = await res.json();
+      setDbNotice(
+        t("atlas.organize_done", {
+          indexed: result.indexed,
+          remaining: result.remaining,
+        }),
+      );
+      refreshAll();
+    } catch {
+      setDbNotice(t("atlas.organize_error"));
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  function clearFilters() {
+    cancel();
+    setKind("");
+    setTag("");
+    setSource("");
+    setFactKey("");
+    setStatus("");
+    setSort("relevance");
+  }
+
   const loading = isPending || term.trim() !== query;
   const evidence = smart?.records ?? [];
   const combined = [
     ...evidence,
     ...data.filter((r) => !evidence.some((e) => e.id === r.id)),
   ];
-  const sources = [...new Set(combined.map((record) => record.source))];
-  const selected = sources.includes(source) ? source : "";
-  const results = selected
-    ? combined.filter((record) => record.source === selected)
-    : combined;
+  const results = combined;
+  const visibleCount = Math.max(
+    hasFilters || view === "table" ? Math.max(limit, 15) : limit,
+    evidence.length,
+  );
+  const canOrganize = Boolean(admin && ai?.hasModels);
 
   useHotkeys(
     "mod+k",
@@ -322,9 +788,11 @@ export default function AtlasHome({
   function changeTerm(value: string) {
     cancel();
     setTerm(value);
-    setSource("");
     setLimit(value.trim() ? 10 : 4);
   }
+
+  const selectCls =
+    "max-w-full rounded-md border bg-background px-2.5 py-1.5 text-xs";
 
   return (
     <section className="space-y-4 pb-2" aria-label="DenAtlas">
@@ -379,9 +847,11 @@ export default function AtlasHome({
           />
           <AtlasCapture
             userId={userId}
+            aiAvailable={canOrganize}
+            aiIngestDefault={ai?.ingest}
             onChange={() => {
               changeTerm("");
-              void client.invalidateQueries({ queryKey: ["atlas", userId] });
+              refreshAll();
             }}
           />
         </div>
@@ -469,7 +939,61 @@ export default function AtlasHome({
                   )}
               </p>
             )}
-            {smart?.terms && (
+            {smart?.dbStats && (
+              <div className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                <Database className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" />
+                <span>
+                  {t("atlas.db_stats", {
+                    total: smart.dbStats.totalInDb,
+                    matched: smart.dbStats.matchedInDb,
+                    sent: smart.dbStats.sentToAi,
+                    size:
+                      formatBytes(smart.dbStats.sentBytes) +
+                      (smart.dbStats.compact
+                        ? ` · ${t("atlas.db_compact")}`
+                        : ""),
+                  })}
+                </span>
+              </div>
+            )}
+            {smart?.plan &&
+              (smart.plan.kinds.length > 0 ||
+                smart.plan.tags.length > 0 ||
+                smart.plan.sources.length > 0 ||
+                smart.plan.factKey ||
+                smart.terms) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <span>{t("atlas.db_plan")}:</span>
+                  {smart.plan.kinds.map((k) => (
+                    <span
+                      key={"k:" + k}
+                      className="rounded bg-muted px-1.5 py-0.5 text-foreground"
+                    >
+                      type:{k}
+                    </span>
+                  ))}
+                  {smart.plan.tags.map((tg) => (
+                    <span
+                      key={"t:" + tg}
+                      className="rounded bg-muted px-1.5 py-0.5 text-foreground"
+                    >
+                      #{tg}
+                    </span>
+                  ))}
+                  {smart.plan.factKey && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-foreground">
+                      {smart.plan.factKey}
+                      {smart.plan.factValue ? `=${smart.plan.factValue}` : ""}
+                    </span>
+                  )}
+                  {smart.terms && (
+                    <span className="rounded bg-muted px-1.5 py-0.5">
+                      {smart.terms}
+                    </span>
+                  )}
+                </div>
+              )}
+            {!smart?.plan && smart?.terms && (
               <div className="text-xs text-muted-foreground">
                 {t("atlas.related")} · {smart.terms}
               </div>
@@ -478,6 +1002,7 @@ export default function AtlasHome({
               <div className="flex flex-wrap gap-2">
                 {evidence.map((item, i) => (
                   <button
+                    type="button"
                     key={item.id}
                     className="max-w-full truncate rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs hover:bg-muted"
                     onClick={() =>
@@ -494,27 +1019,199 @@ export default function AtlasHome({
           </article>
         )}
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold tracking-tight">
-          {query ? t("atlas.results") : t("atlas.recent")}
-        </h2>
-        {sources.length > 1 && (
-          <select
-            className="max-w-[50%] rounded-md border bg-background p-2 text-xs"
-            aria-label={t("common.source")}
-            value={selected}
-            onChange={(event) => {
-              cancel();
-              setSource(event.target.value);
-            }}
-          >
-            <option value="">{t("atlas.sources")}</option>
-            {sources.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
+
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold tracking-tight">
+              {query || hasFilters ? t("atlas.results") : t("atlas.recent")}
+            </h2>
+            {catalog && catalog.totalRecords > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border bg-background px-2.5 py-0.5 text-xs text-muted-foreground">
+                <Database className="size-3 text-teal-700 dark:text-teal-400" />
+                {t("atlas.db_summary", {
+                  total: catalog.totalRecords,
+                  indexed: catalog.indexedCount,
+                  raw: catalog.rawCount,
+                })}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canOrganize && catalog && catalog.rawCount > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                disabled={batchBusy || organizingId !== null}
+                onClick={() => void organizeBatch()}
+              >
+                {batchBusy ? (
+                  <LoaderCircle className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5 text-teal-700 dark:text-teal-400" />
+                )}
+                {t("atlas.organize_raw", { count: catalog.rawCount })}
+              </Button>
+            )}
+            {(results.length > 0 || (catalog?.totalRecords ?? 0) > 0) && (
+              <div
+                className="inline-flex rounded-lg border bg-background p-0.5 text-xs"
+                role="group"
+              >
+                <button
+                  type="button"
+                  aria-pressed={view === "cards"}
+                  onClick={() => setView("cards")}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                >
+                  <LayoutList className="size-3.5" />
+                  {t("atlas.view_cards")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={view === "table"}
+                  onClick={() => setView("table")}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+                >
+                  <Table2 className="size-3.5" />
+                  {t("atlas.view_table")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {catalog && catalog.totalRecords > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            {(catalog.kinds.length > 1 || kind) && (
+              <select
+                className={selectCls}
+                aria-label={t("atlas.record_kind")}
+                value={kind}
+                onChange={(e) => {
+                  cancel();
+                  setKind(e.target.value);
+                }}
+              >
+                <option value="">{t("atlas.all_types")}</option>
+                {catalog.kinds.map((k) => (
+                  <option key={k.name} value={k.name}>
+                    {k.name} ({k.count})
+                  </option>
+                ))}
+              </select>
+            )}
+            {(catalog.tags.length > 0 || tag) && (
+              <select
+                className={selectCls}
+                aria-label={t("atlas.col_tags")}
+                value={tag}
+                onChange={(e) => {
+                  cancel();
+                  setTag(e.target.value);
+                }}
+              >
+                <option value="">{t("atlas.all_tags")}</option>
+                {catalog.tags.map((tg) => (
+                  <option key={tg.name} value={tg.name}>
+                    #{tg.name} ({tg.count})
+                  </option>
+                ))}
+              </select>
+            )}
+            {(catalog.sources.length > 1 || source) && (
+              <select
+                className={selectCls}
+                aria-label={t("common.source")}
+                value={source}
+                onChange={(e) => {
+                  cancel();
+                  setSource(e.target.value);
+                }}
+              >
+                <option value="">{t("atlas.sources")}</option>
+                {catalog.sources.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {s.name} ({s.count})
+                  </option>
+                ))}
+              </select>
+            )}
+            {(catalog.factKeys.length > 0 || factKey) && (
+              <select
+                className={selectCls}
+                aria-label={t("atlas.col_facts")}
+                value={factKey}
+                onChange={(e) => {
+                  cancel();
+                  setFactKey(e.target.value);
+                }}
+              >
+                <option value="">{t("atlas.all_facts")}</option>
+                {catalog.factKeys.map((f) => (
+                  <option key={f.name} value={f.name}>
+                    {f.name} ({f.count})
+                  </option>
+                ))}
+              </select>
+            )}
+            {(catalog.totalAtlas > 0 || status) && (
+              <select
+                className={selectCls}
+                aria-label={t("atlas.all_status")}
+                value={status}
+                onChange={(e) => {
+                  cancel();
+                  setStatus(e.target.value);
+                }}
+              >
+                <option value="">{t("atlas.all_status")}</option>
+                <option value="indexed">{t("atlas.status_indexed")}</option>
+                <option value="edited">{t("atlas.status_edited")}</option>
+                <option value="raw">{t("atlas.status_raw")}</option>
+                <option value="local">{t("atlas.status_local")}</option>
+                <option value="failed">{t("atlas.status_failed")}</option>
+              </select>
+            )}
+            <select
+              className={selectCls}
+              aria-label={t("atlas.sort_relevance")}
+              value={sort}
+              onChange={(e) => {
+                cancel();
+                setSort(e.target.value);
+              }}
+            >
+              <option value="relevance">{t("atlas.sort_relevance")}</option>
+              <option value="newest">{t("atlas.sort_newest")}</option>
+              <option value="oldest">{t("atlas.sort_oldest")}</option>
+              <option value="title">{t("atlas.sort_title")}</option>
+              <option value="observations">
+                {t("atlas.sort_observations")}
+              </option>
+            </select>
+            {(hasFilters || sort !== "relevance") && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-3" />
+                {t("atlas.reset_filters")}
+              </button>
+            )}
+          </div>
+        )}
+
+        {dbNotice && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {dbNotice}
+          </p>
         )}
       </div>
+
       <div role="status" className="text-sm text-muted-foreground empty:hidden">
         {loading ? (
           t("atlas.loading")
@@ -526,27 +1223,227 @@ export default function AtlasHome({
             </Button>
           </>
         ) : (
-          !results.length && (query ? t("atlas.no_matches") : t("atlas.empty"))
+          !results.length &&
+          (query || hasFilters ? t("atlas.no_matches") : t("atlas.empty"))
         )}
       </div>
-      {!loading && results.length > 0 && (
+
+      {!loading && results.length > 0 && view === "cards" && (
         <ul className="divide-y overflow-hidden rounded-2xl border bg-background shadow-sm">
-          {results
-            .slice(0, Math.max(limit, evidence.length))
-            .map((record, i) => (
-              <Result
-                key={record.id}
-                record={record}
-                position={i < evidence.length ? i : undefined}
-              />
-            ))}
+          {results.slice(0, visibleCount).map((record, i) => (
+            <Result
+              key={record.id}
+              record={record}
+              position={i < evidence.length ? i : undefined}
+              canOrganize={canOrganize}
+              organizingId={organizingId}
+              onOrganize={(id) => void organizeOne(id)}
+              onSelectTag={(tg) => {
+                cancel();
+                setTag(tag === tg ? "" : tg);
+              }}
+              onSelectKind={(k) => {
+                cancel();
+                setKind(kind === k ? "" : k);
+              }}
+              onSelectFactKey={(fk) => {
+                cancel();
+                setFactKey(factKey === fk ? "" : fk);
+              }}
+              onUpdated={refreshAll}
+            />
+          ))}
         </ul>
       )}
-      {!loading && results.length > Math.max(limit, evidence.length) && (
+
+      {!loading && results.length > 0 && view === "table" && (
+        <div className="overflow-x-auto rounded-2xl border bg-background shadow-sm">
+          <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+            <thead className="border-b bg-muted/40 text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_type")}
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_item")}
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_tags")}
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_facts")}
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_source")}
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  {t("atlas.col_saved")}
+                </th>
+                <th className="px-3 py-2.5 text-right font-medium">
+                  {t("atlas.col_actions")}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {results.slice(0, visibleCount).map((record, i) => {
+                const url =
+                  record.url && /^https?:\/\//i.test(record.url)
+                    ? record.url
+                    : null;
+                const facts = Object.entries(record.facts);
+                const busy =
+                  record.evidenceId !== null &&
+                  organizingId === record.evidenceId;
+                return (
+                  <Fragment key={record.id}>
+                    <tr
+                      id={i < evidence.length ? "source-" + i : undefined}
+                      className="align-top hover:bg-muted/20"
+                    >
+                      <td className="px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setKind(kind === record.kind ? "" : record.kind)
+                          }
+                          className="rounded bg-teal-50 px-1.5 py-0.5 font-medium capitalize text-teal-800 dark:bg-teal-950/80 dark:text-teal-300"
+                        >
+                          {record.kind}
+                        </button>
+                      </td>
+                      <td className="max-w-xs px-3 py-2.5 [overflow-wrap:anywhere]">
+                        <div className="font-medium text-foreground">
+                          {i < evidence.length && (
+                            <span className="me-1 text-teal-700 dark:text-teal-300">
+                              [{i + 1}]
+                            </span>
+                          )}
+                          {url ? (
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="hover:underline"
+                            >
+                              {record.title || url}
+                            </a>
+                          ) : !record.receiptId ? (
+                            <Link
+                              className="hover:underline"
+                              href={`/dashboard/preview/${record.id}`}
+                            >
+                              {record.title}
+                            </Link>
+                          ) : (
+                            record.title
+                          )}
+                        </div>
+                        {(record.summary || record.why) && (
+                          <p className="mt-0.5 line-clamp-2 text-muted-foreground">
+                            {record.summary || record.why}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {record.tags.map((tg) => (
+                            <button
+                              type="button"
+                              key={tg}
+                              onClick={() => setTag(tag === tg ? "" : tg)}
+                              className="rounded bg-muted px-1.5 py-0.5 text-foreground/80 hover:bg-muted/70"
+                            >
+                              #{tg}
+                            </button>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="max-w-xs px-3 py-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          {facts.slice(0, 4).map(([k, v]) => (
+                            <button
+                              type="button"
+                              key={k}
+                              onClick={() => setFactKey(factKey === k ? "" : k)}
+                              className="rounded border px-1.5 py-0.5 text-left text-muted-foreground hover:bg-muted/50"
+                            >
+                              <strong className="text-foreground">{k}:</strong>{" "}
+                              {v}
+                            </button>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                        {record.source}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                        {new Date(record.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        <div className="inline-flex items-center gap-0.5">
+                          {canOrganize && record.evidenceId !== null && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              disabled={organizingId !== null}
+                              aria-label={`${t("atlas.organize_one")}: ${record.title}`}
+                              onClick={() =>
+                                void organizeOne(record.evidenceId!)
+                              }
+                            >
+                              {busy ? (
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="size-3.5" />
+                              )}
+                            </Button>
+                          )}
+                          {record.evidenceId !== null && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              aria-label={`${t("atlas.edit_record")}: ${record.title}`}
+                              onClick={() =>
+                                setEditingTableId(
+                                  editingTableId === record.evidenceId
+                                    ? null
+                                    : record.evidenceId,
+                                )
+                              }
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {editingTableId !== null &&
+                      editingTableId === record.evidenceId && (
+                        <tr>
+                          <td colSpan={7} className="px-3 pb-3">
+                            <RecordEditor
+                              record={record}
+                              onSaved={refreshAll}
+                              onClose={() => setEditingTableId(null)}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!loading && results.length > visibleCount && (
         <Button
           variant="outline"
           size="sm"
-          onClick={() => setLimit(limit + 10)}
+          onClick={() => setLimit(visibleCount + 15)}
         >
           {t("atlas.more")}
         </Button>

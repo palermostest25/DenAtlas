@@ -76,21 +76,25 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState("");
   const opts = saved?.options;
-  const [preferences, setPreferences] = useState<Options>(
-    opts ?? {
-      home: primary,
-      expand: true,
-      style: "brief",
-      scope: "personal",
-      timeout: 18,
-      tokens: 700,
-      citations: 5,
-      preference: "quality",
-      additional: "",
-      fallback: true,
-      instructions: "",
-    },
-  );
+  const [preferences, setPreferences] = useState<Options>({
+    home: primary,
+    ingest: primary,
+    splitNotes: true,
+    compactContext: true,
+    schemaPlanning: true,
+    autoTags: true,
+    expand: true,
+    style: "brief",
+    scope: "personal",
+    timeout: 18,
+    tokens: 700,
+    citations: 5,
+    preference: "quality",
+    additional: "",
+    fallback: true,
+    instructions: "",
+    ...opts,
+  });
   function change(patch: Partial<Options>) {
     setPreferences((p) => ({ ...p, ...patch }));
     setMessage("");
@@ -363,6 +367,14 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
+                checked={preferences.ingest}
+                onChange={(e) => change({ ingest: e.target.checked })}
+              />
+              {t("atlas.ingest_enable")}
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
                 checked={preferences.fallback}
                 onChange={(e) => change({ fallback: e.target.checked })}
               />
@@ -447,6 +459,42 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
                     onChange={(e) => change({ expand: e.target.checked })}
                   />
                   {t("atlas.expand_query")}
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={preferences.schemaPlanning}
+                    onChange={(e) =>
+                      change({ schemaPlanning: e.target.checked })
+                    }
+                  />
+                  {t("atlas.schema_planning")}
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={preferences.compactContext}
+                    onChange={(e) =>
+                      change({ compactContext: e.target.checked })
+                    }
+                  />
+                  {t("atlas.compact_context")}
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={preferences.splitNotes}
+                    onChange={(e) => change({ splitNotes: e.target.checked })}
+                  />
+                  {t("atlas.split_notes")}
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={preferences.autoTags}
+                    onChange={(e) => change({ autoTags: e.target.checked })}
+                  />
+                  {t("atlas.auto_tags")}
                 </label>
                 <label className={label + " sm:col-span-2"}>
                   {t("atlas.instructions")}
@@ -538,11 +586,7 @@ export default function AtlasModels({
                 />
               </button>
               {active === name && (
-                <Profile
-                  key={saved ? "saved" : "new"}
-                  name={name}
-                  saved={saved}
-                />
+                <Profile key={name} name={name} saved={saved} />
               )}
             </div>
           );
