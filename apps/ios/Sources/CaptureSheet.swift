@@ -28,6 +28,12 @@ struct CaptureSheet: View {
             }
             .navigationTitle("Quick Capture")
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if text.isEmpty && !state.pendingCaptureText.isEmpty {
+                    text = state.pendingCaptureText
+                    why = state.pendingCaptureWhy
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -48,6 +54,8 @@ struct CaptureSheet: View {
         defer { busy = false }
         do {
             try await state.capture(text: text, why: why)
+            state.pendingCaptureText = ""
+            state.pendingCaptureWhy = ""
             dismiss()
         } catch {
             errorMessage = error.localizedDescription

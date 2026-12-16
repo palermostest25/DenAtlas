@@ -6,12 +6,17 @@ struct DenAtlasApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if state.isSignedIn {
-                MainTabView()
-                    .environmentObject(state)
-            } else {
-                ConnectView()
-                    .environmentObject(state)
+            Group {
+                if state.isSignedIn {
+                    MainTabView()
+                        .environmentObject(state)
+                } else {
+                    ConnectView()
+                        .environmentObject(state)
+                }
+            }
+            .onOpenURL { url in
+                state.handleIncomingURL(url)
             }
         }
     }
@@ -19,17 +24,16 @@ struct DenAtlasApp: App {
 
 struct MainTabView: View {
     @EnvironmentObject private var state: AppState
-    @State private var showCapture = false
     @State private var showSettings = false
 
     var body: some View {
         TabView {
-            AskView(showCapture: $showCapture, showSettings: $showSettings)
+            AskView(showSettings: $showSettings)
                 .tabItem {
-                    Label("Ask AI", systemImage: "sparkles")
+                    Label("Search", systemImage: "magnifyingglass")
                 }
 
-            LibraryView(showCapture: $showCapture, showSettings: $showSettings)
+            LibraryView(showSettings: $showSettings)
                 .tabItem {
                     Label("Library", systemImage: "books.vertical")
                 }
@@ -39,7 +43,7 @@ struct MainTabView: View {
                     Label("Organise", systemImage: "wand.and.stars")
                 }
         }
-        .sheet(isPresented: $showCapture) {
+        .sheet(isPresented: $state.showCaptureSheet) {
             CaptureSheet()
                 .environmentObject(state)
         }

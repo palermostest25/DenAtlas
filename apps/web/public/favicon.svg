@@ -1,11 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 355 354">
-    <style>
-        path { fill: #000000; }
-        @media (prefers-color-scheme: dark) {
-            path { fill: #ffffff; }
-        }
-    </style>
-    <g transform="matrix(1,0,0,1,-232,-118)">
-        <path d="M565.33,118.79L253.02,118.79C241.46,118.79 232.09,128.16 232.09,139.72L232.09,450.44C232.09,462 241.46,471.37 253.02,471.37L565.33,471.37C576.89,471.37 586.26,462 586.26,450.44L586.26,139.72C586.26,128.16 576.89,118.79 565.33,118.79ZM386.85,419.57C386.85,422.58 384.4,425.03 381.39,425.03L285.11,425.03C282.1,425.03 279.65,422.58 279.65,419.57L279.65,169.43C279.65,166.42 282.1,163.96 285.11,163.96L379.87,163.96C382.88,163.96 385.33,166.41 385.33,169.43L385.33,264.64C385.33,264.64 384.81,305.61 386.85,337.76L386.85,419.58L386.85,419.57ZM537.19,419.57C537.19,423.92 532.36,426.52 528.75,424.14L484.85,395.44C482.95,394.18 480.5,394.25 478.64,395.59L440.16,423.4C438.56,424.59 436.67,424.66 435.07,424.07C433.66,423.07 432.73,421.43 432.73,419.57L432.73,225.34C437.94,224.34 443.73,223.78 450.43,223.78C483.29,223.78 537.2,242.37 537.2,294.78L537.2,419.58L537.19,419.57Z"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="35%" cy="28%" r="78%">
+      <stop offset="0%" stop-color="#134E4A"/>
+      <stop offset="48%" stop-color="#0E2433"/>
+      <stop offset="100%" stop-color="#090F1A"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.30"/>
+      <stop offset="65%" stop-color="#14B8A6" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#14B8A6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="northLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F0FDFA"/>
+      <stop offset="100%" stop-color="#99F6E4"/>
+    </linearGradient>
+    <linearGradient id="northShade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+    <linearGradient id="ringGrad" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#5EEAD4" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#14B8A6" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed background (iOS/Android apply squircle/circle mask) -->
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="512" r="430" fill="url(#glow)"/>
+
+  <!-- Subtle Atlas meridian arcs -->
+  <g fill="none" stroke="#5EEAD4" stroke-opacity="0.22" stroke-width="10">
+    <circle cx="512" cy="512" r="326"/>
+    <ellipse cx="512" cy="512" rx="170" ry="326"/>
+    <ellipse cx="512" cy="512" rx="326" ry="132"/>
+  </g>
+
+  <!-- Crisp outer compass ring -->
+  <circle cx="512" cy="512" r="326" fill="none" stroke="url(#ringGrad)" stroke-width="20"/>
+
+  <!-- Cardinal tick marks -->
+  <g stroke="#99F6E4" stroke-width="16" stroke-linecap="round" stroke-opacity="0.75">
+    <line x1="512" y1="150" x2="512" y2="196"/>
+    <line x1="512" y1="828" x2="512" y2="874"/>
+    <line x1="150" y1="512" x2="196" y2="512"/>
+    <line x1="828" y1="512" x2="874" y2="512"/>
+  </g>
+
+  <!-- Secondary diagonal star points -->
+  <g>
+    <polygon points="512,512 666,358 552,552" fill="#14B8A6" fill-opacity="0.75"/>
+    <polygon points="512,512 666,358 472,472" fill="#5EEAD4" fill-opacity="0.85"/>
+    <polygon points="512,512 358,666 472,472" fill="#0F766E" fill-opacity="0.85"/>
+    <polygon points="512,512 358,666 552,552" fill="#2DD4BF" fill-opacity="0.65"/>
+
+    <polygon points="512,512 358,358 552,472" fill="#2DD4BF" fill-opacity="0.55"/>
+    <polygon points="512,512 358,358 472,552" fill="#0D9488" fill-opacity="0.70"/>
+    <polygon points="512,512 666,666 472,552" fill="#0D9488" fill-opacity="0.70"/>
+    <polygon points="512,512 666,666 552,472" fill="#2DD4BF" fill-opacity="0.55"/>
+  </g>
+
+  <!-- Primary 4-point Compass Rose with clean faceted light/shade -->
+  <!-- North -->
+  <polygon points="512,216 512,512 442,512" fill="url(#northLight)"/>
+  <polygon points="512,216 582,512 512,512" fill="url(#northShade)"/>
+  <!-- South -->
+  <polygon points="512,808 512,512 582,512" fill="url(#northLight)" fill-opacity="0.88"/>
+  <polygon points="512,808 442,512 512,512" fill="url(#northShade)"/>
+  <!-- East -->
+  <polygon points="808,512 512,512 512,442" fill="url(#northLight)"/>
+  <polygon points="808,512 512,582 512,512" fill="url(#northShade)"/>
+  <!-- West -->
+  <polygon points="216,512 512,512 512,582" fill="url(#northLight)" fill-opacity="0.88"/>
+  <polygon points="216,512 512,442 512,512" fill="url(#northShade)"/>
+
+  <!-- Center Nexus -->
+  <circle cx="512" cy="512" r="56" fill="#0B1624" stroke="#99F6E4" stroke-width="14"/>
+  <circle cx="512" cy="512" r="22" fill="#F0FDFA"/>
 </svg>

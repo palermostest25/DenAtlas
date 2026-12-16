@@ -1,6 +1,19 @@
 import Foundation
 import SwiftUI
 
+enum SearchMode: String, CaseIterable, Identifiable {
+    case search
+    case askAI
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .search: return "Search"
+        case .askAI: return "Ask AI"
+        }
+    }
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var config: ServerConfig?
@@ -10,7 +23,13 @@ final class AppState: ObservableObject {
     @Published var catalog: AtlasCatalog?
     @Published var librarian: LibrarianStatus?
 
+    @Published var homeMode: SearchMode = .search
     @Published var askQuery: String = ""
+    @Published var quickResults: [AtlasRecord] = []
+    @Published var quickTotalMatched: Int = 0
+    @Published var isSearchingQuick = false
+    @Published var quickSearchError: String?
+
     @Published var askResponse: AskResponse?
     @Published var isAsking = false
     @Published var askError: String?
@@ -24,8 +43,13 @@ final class AppState: ObservableObject {
     @Published var isSyncing = false
     @Published var librarianError: String?
     @Published var lastReceipt: CaptureReceipt?
+    @Published var pendingCaptureText: String = ""
+    @Published var pendingCaptureWhy: String = ""
+    @Published var showCaptureSheet = false
 
     private var client: AtlasClient?
+    private var quickSearchTask: Task<Void, Never>?
+    private var librarySearchTask: Task<Void, Never>?
 
     init() {
         if let saved = KeychainStore.load() {
@@ -35,6 +59,18 @@ final class AppState: ObservableObject {
             Task {
                 await bootstrapSession()
             }
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "denatlas", url.host?.lowercased() == "capture" else { return }
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let text = comps?.queryItems?.first(where: { $0.name == "text" })?.value ?? ""
+        let why = comps?.queryItems?.first(where: { $0.name == "why" })?.value ?? ""
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pendingCaptureText = text
+            pendingCaptureWhy = why
+            showCaptureSheet = true
         }
     }
 
@@ -54,6 +90,7 @@ final class AppState: ObservableObject {
         self.client = nil
         self.isSignedIn = false
         self.records = []
+        self.quickResults = []
         self.askResponse = nil
         self.catalog = nil
         self.librarian = nil
@@ -82,6 +119,53 @@ final class AppState: ObservableObject {
         }
     }
 
+    func scheduleQuickSearch() {
+        quickSearchTask?.cancel()
+        let trimmed = askQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            quickResults = []
+            quickTotalMatched = 0
+            quickSearchError = nil
+            isSearchingQuick = false
+            return
+        }
+        quickSearchTask = Task {
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            if Task.isCancelled { return }
+            await runQuickSearch()
+        }
+    }
+
+    func runQuickSearch(_ overrideQuery: String? = nil) async {
+        guard let client else { return }
+        let q = (overrideQuery ?? askQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let overrideQuery { askQuery = overrideQuery }
+        guard !q.isEmpty else {
+            quickResults = []
+            quickTotalMatched = 0
+            return
+        }
+        isSearchingQuick = true
+        quickSearchError = nil
+        defer { isSearchingQuick = false }
+        do {
+            let resp = try await client.query(q: q, kind: nil, tag: nil, limit: 40)
+            self.quickResults = resp.records
+            self.quickTotalMatched = resp.totalMatched ?? resp.records.count
+        } catch {
+            self.quickSearchError = error.localizedDescription
+        }
+    }
+
+    func scheduleLibrarySearch() {
+        librarySearchTask?.cancel()
+        librarySearchTask = Task {
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            if Task.isCancelled { return }
+            await loadLibrary()
+        }
+    }
+
     func loadLibrary() async {
         guard let client else { return }
         isLoadingLibrary = true
@@ -106,6 +190,7 @@ final class AppState: ObservableObject {
         let q = (overrideQuestion ?? askQuery).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         if let overrideQuestion { askQuery = overrideQuestion }
+        homeMode = .askAI
         isAsking = true
         askError = nil
         defer { isAsking = false }

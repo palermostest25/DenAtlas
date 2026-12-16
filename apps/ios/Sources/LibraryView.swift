@@ -3,7 +3,6 @@ import SwiftUI
 struct LibraryView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.openURL) private var openURL
-    @Binding var showCapture: Bool
     @Binding var showSettings: Bool
 
     var body: some View {
@@ -57,10 +56,8 @@ struct LibraryView: View {
             .onSubmit(of: .search) {
                 Task { await state.loadLibrary() }
             }
-            .onChange(of: state.searchQuery) { _, newValue in
-                if newValue.isEmpty {
-                    Task { await state.loadLibrary() }
-                }
+            .onChange(of: state.searchQuery) { _, _ in
+                state.scheduleLibrarySearch()
             }
             .refreshable {
                 await state.refreshAll()
@@ -70,7 +67,13 @@ struct LibraryView: View {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showCapture = true } label: { Image(systemName: "plus") }
+                    Button {
+                        state.pendingCaptureText = ""
+                        state.pendingCaptureWhy = ""
+                        state.showCaptureSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
                 }
             }
         }

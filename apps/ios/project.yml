@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "7"
+    CURRENT_PROJECT_VERSION: "8"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
     GENERATE_INFOPLIST_FILE: NO
@@ -19,12 +19,37 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+        excludes:
+          - "**/*.entitlements"
+    dependencies:
+      - target: DenAtlasShare
+        embed: true
     settings:
       base:
         INFOPLIST_FILE: Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Resources/DenAtlas.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: dev.denatlas.ios
         PRODUCT_NAME: DenAtlas
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_STYLE: Manual
+  DenAtlasShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - "**/*.entitlements"
+      - path: Sources/Models.swift
+      - path: Sources/KeychainStore.swift
+      - path: Sources/AtlasClient.swift
+    settings:
+      base:
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/DenAtlasShare.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: dev.denatlas.ios.share
+        PRODUCT_NAME: DenAtlasShare
+        APPLICATION_EXTENSION_API_ONLY: YES
         DEVELOPMENT_TEAM: ""
         CODE_SIGN_STYLE: Manual

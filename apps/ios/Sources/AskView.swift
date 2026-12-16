@@ -3,7 +3,6 @@ import SwiftUI
 struct AskView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.openURL) private var openURL
-    @Binding var showCapture: Bool
     @Binding var showSettings: Bool
 
     private let prompts = [
@@ -36,31 +35,10 @@ struct AskView: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
                     }
 
-                    if state.isAsking {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Searching your knowledge base…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    if let err = state.askError {
-                        Text(err)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .padding()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
-                    }
-
-                    if let resp = state.askResponse {
-                        answerCard(resp)
-                    } else if !state.isAsking {
-                        quickSuggestions
+                    if state.homeMode == .search {
+                        searchResultsSection
+                    } else {
+                        askAISection
                     }
                 }
                 .padding()
@@ -76,7 +54,9 @@ struct AskView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        showCapture = true
+                        state.pendingCaptureText = ""
+                        state.pendingCaptureWhy = ""
+                        state.showCaptureSheet = true
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -87,17 +67,47 @@ struct AskView: View {
 
     private var searchCard: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Picker("Mode", selection: $state.homeMode) {
+                ForEach(SearchMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: state.homeMode) { _, newMode in
+                if newMode == .search && !state.askQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                    state.scheduleQuickSearch()
+                }
+            }
+
             HStack(spacing: 8) {
-                Image(systemName: "sparkles")
+                Image(systemName: state.homeMode == .search ? "magnifyingglass" : "sparkles")
                     .foregroundStyle(.tint)
-                TextField("Ask anything about your homelab or bookmarks…", text: $state.askQuery)
-                    .submitLabel(.search)
-                    .onSubmit {
-                        Task { await state.runAsk() }
+                TextField(
+                    state.homeMode == .search
+                        ? "Search exact names, URLs, tags, ports…"
+                        : "Ask AI anything about your knowledge base…",
+                    text: $state.askQuery
+                )
+                .submitLabel(.search)
+                .onChange(of: state.askQuery) { _, _ in
+                    if state.homeMode == .search {
+                        state.scheduleQuickSearch()
                     }
+                }
+                .onSubmit {
+                    Task {
+                        if state.homeMode == .search {
+                            await state.runQuickSearch()
+                        } else {
+                            await state.runAsk()
+                        }
+                    }
+                }
                 if !state.askQuery.isEmpty {
                     Button {
                         state.askQuery = ""
+                        state.quickResults = []
+                        state.quickTotalMatched = 0
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
@@ -114,22 +124,170 @@ struct AskView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    Task { await state.runAsk() }
-                } label: {
-                    Label("Ask AI", systemImage: "arrow.up.circle.fill")
-                        .fontWeight(.semibold)
+                if state.homeMode == .search {
+                    Button {
+                        Task { await state.runAsk() }
+                    } label: {
+                        Label("Ask AI", systemImage: "sparkles")
+                            .fontWeight(.medium)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(state.isAsking || state.askQuery.trimmingCharacters(in: .whitespaces).isEmpty)
+                } else {
+                    Button {
+                        Task { await state.runAsk() }
+                    } label: {
+                        Label("Ask AI", systemImage: "arrow.up.circle.fill")
+                            .fontWeight(.semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(state.isAsking || state.askQuery.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(state.isAsking || state.askQuery.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
     }
 
+    @ViewBuilder
+    private var searchResultsSection: some View {
+        let trimmed = state.askQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if state.isSearchingQuick && state.quickResults.isEmpty {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Searching…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
+        } else if let err = state.quickSearchError {
+            Text(err)
+                .font(.footnote)
+                .foregroundStyle(.red)
+        } else if !trimmed.isEmpty {
+            if state.quickResults.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("No exact matches for \"\(trimmed)\".")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await state.runAsk(trimmed) }
+                    } label: {
+                        Label("Ask AI about \"\(trimmed)\"", systemImage: "sparkles")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+            } else {
+                HStack {
+                    Text("\(state.quickTotalMatched) match\(state.quickTotalMatched == 1 ? "" : "es")")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        Task { await state.runAsk(trimmed) }
+                    } label: {
+                        Label("Summarise with AI", systemImage: "sparkles")
+                            .font(.caption.weight(.medium))
+                    }
+                }
+                VStack(spacing: 10) {
+                    ForEach(state.quickResults) { rec in
+                        quickRecordCard(rec)
+                    }
+                }
+            }
+        } else {
+            quickSuggestions
+        }
+    }
+
+    @ViewBuilder
+    private var askAISection: some View {
+        if state.isAsking {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Searching your knowledge base…")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        }
+
+        if let err = state.askError {
+            Text(err)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        }
+
+        if let resp = state.askResponse {
+            answerCard(resp)
+        } else if !state.isAsking {
+            quickSuggestions
+        }
+    }
+
+    private func quickRecordCard(_ rec: AtlasRecord) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                Text(rec.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if let kind = rec.kind, !kind.isEmpty {
+                    Text(kind)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.tint)
+                }
+            }
+            if let summary = rec.summary, !summary.isEmpty {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            } else if let text = rec.text, !text.isEmpty, text != rec.title {
+                Text(text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            HStack {
+                if let source = rec.source {
+                    Text(source)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+                if let url = rec.directURL {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Label(rec.hostBadge ?? "Open", systemImage: "arrow.up.right")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+
     private var quickSuggestions: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Try asking")
+            Text("Quick questions & shortcuts")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             ForEach(prompts, id: \.self) { prompt in
@@ -137,7 +295,7 @@ struct AskView: View {
                     Task { await state.runAsk(prompt) }
                 } label: {
                     HStack {
-                        Image(systemName: "magnifyingglass")
+                        Image(systemName: "sparkles")
                             .foregroundStyle(.tint)
                         Text(prompt)
                             .foregroundStyle(.primary)

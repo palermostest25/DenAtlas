@@ -299,8 +299,8 @@ private fun MainAppShell(
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
-                    label = { Text("Ask AI") },
+                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    label = { Text("Search") },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
@@ -428,9 +428,12 @@ private fun AskTab(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var mode by remember { mutableIntStateOf(0) } // 0 = Search, 1 = Ask AI
     var query by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var searchResults by remember { mutableStateOf<List<AtlasRecord>>(emptyList()) }
+    var searchTotal by remember { mutableIntStateOf(0) }
     var response by remember { mutableStateOf<AskResponse?>(null) }
 
     val prompts = listOf(
@@ -440,10 +443,33 @@ private fun AskTab(
         "Password manager & 2FA tools",
     )
 
+    fun runSearch(q: String) {
+        val trimmed = q.trim()
+        if (trimmed.isEmpty()) {
+            searchResults = emptyList()
+            searchTotal = 0
+            return
+        }
+        scope.launch {
+            busy = true
+            error = null
+            try {
+                val res = client.query(trimmed, null, null, 40)
+                searchResults = res.records
+                searchTotal = res.totalMatched
+            } catch (e: Exception) {
+                error = e.message ?: "Search failed."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun ask(q: String) {
         val trimmed = q.trim()
         if (trimmed.isEmpty()) return
         query = trimmed
+        mode = 1
         scope.launch {
             busy = true
             error = null
@@ -457,6 +483,18 @@ private fun AskTab(
         }
     }
 
+    LaunchedEffect(query, mode) {
+        if (mode == 0) {
+            if (query.isBlank()) {
+                searchResults = emptyList()
+                searchTotal = 0
+            } else {
+                kotlinx.coroutines.delay(220)
+                runSearch(query)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -464,25 +502,59 @@ private fun AskTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+                selected = mode == 0,
+                onClick = { mode = 0 },
+                shape = SegmentedButtonDefaults.itemShape(0, 2),
+            ) { Text("Search") }
+            SegmentedButton(
+                selected = mode == 1,
+                onClick = { mode = 1 },
+                shape = SegmentedButtonDefaults.itemShape(1, 2),
+            ) { Text("Ask AI") }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("Ask anything about your homelab or bookmarks") },
+            label = {
+                Text(
+                    if (mode == 0) "Search exact names, URLs, tags, ports…"
+                    else "Ask AI anything about your knowledge base",
+                )
+            },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             trailingIcon = {
-                IconButton(onClick = { ask(query) }, enabled = !busy && query.isNotBlank()) {
-                    Icon(Icons.Default.Send, contentDescription = "Ask AI")
+                IconButton(
+                    onClick = { if (mode == 0) runSearch(query) else ask(query) },
+                    enabled = !busy && query.isNotBlank(),
+                ) {
+                    Icon(
+                        if (mode == 0) Icons.Default.Search else Icons.Default.Send,
+                        contentDescription = if (mode == 0) "Search" else "Ask AI",
+                    )
                 }
             },
         )
-        if (librarian != null) {
-            Text(
-                "${librarian.total} items · ${librarian.organised} AI-organised" +
-                    if (librarian.syncHours > 0) " · Auto-sync ${librarian.syncHours}h" else "",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (librarian != null) {
+                Text(
+                    "${librarian.total} items · ${librarian.organised} AI-organised",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (mode == 0 && query.isNotBlank()) {
+                TextButton(onClick = { ask(query) }) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Ask AI")
+                }
+            }
         }
         if (lastReceipt != null) {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -498,14 +570,75 @@ private fun AskTab(
         if (busy) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                Text("Searching your knowledge base…")
+                Text(if (mode == 0) "Searching…" else "Searching your knowledge base…")
             }
         }
         if (error != null) {
             Text(error!!, color = MaterialTheme.colorScheme.error)
         }
-        val resp = response
-        if (resp != null) {
+        if (mode == 0 && query.isNotBlank()) {
+            if (!busy && searchResults.isEmpty()) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No exact matches for \"${query.trim()}\".")
+                        Button(onClick = { ask(query) }) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ask AI instead")
+                        }
+                    }
+                }
+            } else if (searchResults.isNotEmpty()) {
+                Text(
+                    "$searchTotal match${if (searchTotal == 1) "" else "es"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                searchResults.forEach { rec ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(rec.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                if (rec.kind != null) {
+                                    Text(
+                                        rec.kind,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            val desc = rec.summary ?: rec.text?.takeIf { it != rec.title }
+                            if (!desc.isNullOrBlank()) {
+                                Text(
+                                    desc,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    rec.source ?: "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                val url = rec.directUrl
+                                if (url != null) {
+                                    TextButton(onClick = { openExternalUrl(context, url) }) {
+                                        Text(rec.hostBadge ?: "Open")
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (mode == 1 && response != null) {
+            val resp = response!!
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -540,11 +673,11 @@ private fun AskTab(
                 }
             }
         } else if (!busy) {
-            Text("Try asking", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Quick questions & shortcuts", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             prompts.forEach { p ->
                 OutlinedCard(onClick = { ask(p) }, modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Text(p, modifier = Modifier.weight(1f))
                     }
