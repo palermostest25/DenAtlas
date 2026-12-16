@@ -2,6 +2,14 @@ import { once } from "node:events";
 import https from "node:https";
 import { isIPv4 } from "node:net";
 import { id, row, rows, text } from "./sdk.ts";
+import {
+  DEFAULT_WEB_PORTS,
+  isPrivateLanIpv4,
+  mapWithConcurrency,
+  probeWebUi,
+  tcpOpen,
+  type WebUiProbeResult,
+} from "./probe.ts";
 
 export interface ProxmoxConfig {
   account: string;
@@ -224,11 +232,36 @@ export async function* syncProxmox(config: ProxmoxConfig, request?: Requester) {
       }
     }
 
-    const directUrl = guessServiceUrl(name, ip);
+    const probedServices: WebUiProbeResult[] = [];
+    if (
+      process.env.DENATLAS_PROBE_WEBUI === "true" &&
+      status === "running" &&
+      ip &&
+      isPrivateLanIpv4(ip)
+    ) {
+      const openFlags = await mapWithConcurrency(DEFAULT_WEB_PORTS, 16, (p) =>
+        tcpOpen(ip, p, 300),
+      );
+      const openPorts = DEFAULT_WEB_PORTS.filter((_, i) => openFlags[i]);
+      const hits = await mapWithConcurrency(openPorts, 8, (p) =>
+        probeWebUi(ip, p, { timeoutMs: 1800 }),
+      );
+      const seenUrls = new Set<string>();
+      for (const hit of hits) {
+        if (!hit || seenUrls.has(hit.url)) continue;
+        seenUrls.add(hit.url);
+        probedServices.push(hit);
+      }
+    }
+
+    const bestProbe = probedServices[0] ?? null;
+    const directUrl = bestProbe?.url ?? guessServiceUrl(name, ip);
     const pveUrl = `${origin}/#v1:0:=${type}/${vmid}`;
     const primaryUrl = directUrl ?? pveUrl;
     const out = text(
       `${name} ${primaryUrl}`,
+      bestProbe?.title && `Web UI: ${bestProbe.title}`,
+      bestProbe?.description,
       `Proxmox ${type === "lxc" ? "LXC container" : "VM"} ${vmid} on node ${node}`,
       `Status: ${status}`,
       ip && `IP: ${ip}`,
@@ -238,6 +271,16 @@ export async function* syncProxmox(config: ProxmoxConfig, request?: Requester) {
     );
     if (secrets.some((s) => out.includes(s))) throw Error("Credential reflected");
     yield { source, externalId: `${type}:${vmid}`, text: out };
+
+    for (const extra of probedServices.slice(1, 5)) {
+      const extraOut = text(
+        `${extra.title || name} (${name} :${extra.port}) ${extra.url}`,
+        extra.description,
+        `Web service on Proxmox ${type === "lxc" ? "LXC" : "VM"} ${name} (${ip})`,
+      );
+      if (secrets.some((s) => extraOut.includes(s))) throw Error("Credential reflected");
+      yield { source, externalId: `${type}:${vmid}:port:${extra.port}`, text: extraOut };
+    }
   }
 }
 

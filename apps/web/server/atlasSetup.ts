@@ -24,10 +24,11 @@ import type { Target } from "./atlasModels";
 export const provider = z.enum([
   ...slots,
   "github",
-  "proxmox",
-  "todoist",
   "arcane",
+  "proxmox",
   "truenas",
+  "network",
+  "todoist",
   "gitlab",
   "gitea",
   "linkwarden",
@@ -110,7 +111,38 @@ export function resolveConnection(
   const previous = current[name];
   if (name === "github" || name === "todoist" || name === "raindrop")
     value.origin = "";
-  else {
+  else if (name === "network") {
+    const tokens = value.origin
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (
+      !tokens.length ||
+      tokens.some(
+        (t) =>
+          !/^(?:10(?:\.\d{1,3}){3}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|192\.168(?:\.\d{1,3}){2})(?:\/(?:2[2-9]|3[0-2]))?$/.test(
+            t,
+          ),
+      )
+    )
+      throw Error("Invalid private LAN subnet");
+    value.origin = tokens.join(", ");
+    if (value.detail) {
+      const ports = value.detail
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (
+        ports.some((p) => {
+          const n = Number(p);
+          return !Number.isInteger(n) || n < 1 || n > 65535;
+        })
+      )
+        throw Error("Invalid port list");
+      value.detail = ports.join(", ");
+    }
+    value.key = "";
+  } else {
     const url = new URL(value.origin);
     const lanHttpAllowed =
       value.lan &&
@@ -130,6 +162,8 @@ export function resolveConnection(
   if (name === "json") {
     if (!/^\/[\w-]+(?:\/[\w-]+)*(?:\.json)?$/.test(value.detail))
       throw Error("Invalid path");
+    value.key = "";
+  } else if (name === "network") {
     value.key = "";
   } else {
     if (value.anonymous) value.key = "";
@@ -212,6 +246,7 @@ export async function readSource(
   name: Provider,
   value: Connection,
   signal: AbortSignal,
+  probeWebUi = true,
 ) {
   if (isSlot(name)) throw Error("Invalid source");
   const dir =
@@ -223,7 +258,9 @@ export async function readSource(
       ? ["truenas.ts", "primary"]
       : name === "proxmox"
         ? ["proxmox.ts", "primary"]
-        : ["cli.ts", name, "primary"];
+        : name === "network"
+          ? ["network.ts", "primary"]
+          : ["cli.ts", name, "primary"];
   const prefix = name.toUpperCase();
   const { stdout } = await promisify(execFile)(process.execPath, args, {
     cwd: dir,
@@ -232,11 +269,14 @@ export async function readSource(
     maxBuffer: 16 * 1024 * 1024,
     env: {
       NODE_ENV: "production",
+      DENATLAS_PROBE_WEBUI: probeWebUi ? "true" : "false",
       [prefix + "_USERNAME"]: value.username || undefined,
       [prefix + "_ALLOW_HTTP"]: value.lan ? "true" : undefined,
       [prefix + "_ORIGIN"]: value.origin || undefined,
       ["DENATLAS_" + prefix + "_TOKEN"]: value.key,
       JSON_PATH: value.detail,
+      NETWORK_SUBNETS: name === "network" ? value.origin : undefined,
+      NETWORK_PORTS: name === "network" ? value.detail : undefined,
       TRUENAS_DATASETS: JSON.stringify(
         value.detail
           .split(",")

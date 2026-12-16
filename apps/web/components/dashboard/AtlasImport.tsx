@@ -170,6 +170,7 @@ const IMPORTABLE = [
   "gitea",
   "arcane",
   "truenas",
+  "network",
   "paperless",
   "homeassistant",
   "todoist",

@@ -1,4 +1,5 @@
 import { id, row, rows, text, type Connector, type Host, type Row } from "./sdk.ts";
+import { isPrivateLanIpv4, mapWithConcurrency, probeWebUi, type WebUiProbeResult } from "./probe.ts";
 
 function list(value: unknown) {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").join(", ") : "";
@@ -163,7 +164,36 @@ function safeLabel(value: unknown, max = 280) {
   return cleaned;
 }
 
-function containerText(container: Row, agentOrigin: string | null) {
+function candidateContainerPorts(container: Row): number[] {
+  const ports = rows(container.ports ?? []);
+  const tcpPorts = ports.filter((p) => {
+    const pub = Number(p.publicPort);
+    const priv = Number(p.privatePort);
+    const type = typeof p.type === "string" ? p.type.toLowerCase() : "tcp";
+    return (
+      type === "tcp" &&
+      Number.isInteger(pub) &&
+      pub > 0 &&
+      pub <= 65535 &&
+      !NON_WEB_PORTS.has(pub) &&
+      (!Number.isInteger(priv) || !NON_WEB_PORTS.has(priv))
+    );
+  });
+  tcpPorts.sort((a, b) => {
+    const ia = PREFERRED_WEB_PRIVATE.indexOf(Number(a.privatePort));
+    const ib = PREFERRED_WEB_PRIVATE.indexOf(Number(b.privatePort));
+    const ra = ia === -1 ? 999 : ia;
+    const rb = ib === -1 ? 999 : ib;
+    return ra - rb || Number(a.publicPort) - Number(b.publicPort);
+  });
+  return [...new Set(tcpPorts.map((p) => Number(p.publicPort)))];
+}
+
+function containerText(
+  container: Row,
+  agentOrigin: string | null,
+  probed?: WebUiProbeResult | null,
+) {
   const labels = row(container.labels ?? {});
   const ports = rows(container.ports ?? [])
     .map(({ publicPort, privatePort }) => [publicPort, privatePort].filter((n) => Number.isInteger(n) && Number(n) > 0).join(":"))
@@ -172,16 +202,19 @@ function containerText(container: Row, agentOrigin: string | null) {
   const image = typeof container.image === "string" && /^[\w./:-]+(?:@sha256:[a-f0-9]{64})?$/.test(container.image) && container.image;
   const source = labels["org.opencontainers.image.source"];
   const safeSource = typeof source === "string" && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(source) ? source : "";
-  const serviceUrl = serviceUrlFor(container, agentOrigin);
+  const serviceUrl = probed?.url ?? serviceUrlFor(container, agentOrigin);
   const ociTitle = safeLabel(labels["org.opencontainers.image.title"], 120);
   const ociDesc = safeLabel(labels["org.opencontainers.image.description"], 280);
+  const webTitle = safeLabel(probed?.title, 120);
+  const webDesc = safeLabel(probed?.description, 240);
   const names = list(container.names);
   const project = safeLabel(labels["com.docker.compose.project"], 80);
   const service = safeLabel(labels["com.docker.compose.service"], 80);
-  const headline = [ociTitle || project || names, serviceUrl].filter(Boolean).join(" ");
+  const headline = [ociTitle || webTitle || project || names, serviceUrl].filter(Boolean).join(" ");
   return text(
     headline || names,
-    ociDesc,
+    ociDesc || webDesc,
+    webTitle && webTitle !== ociTitle && `Web UI: ${webTitle}`,
     image && `Image: ${image}`,
     container.state && `State: ${String(container.state)}`,
     uniquePorts.length && `Ports: ${uniquePorts.join(", ")}`,
@@ -192,13 +225,15 @@ function containerText(container: Row, agentOrigin: string | null) {
 }
 
 export const arcane: Connector = {
-  id: "arcane", name: "Arcane", sdk: 1, version: "1.1.0", resources: ["agents", "projects", "containers"],
+  id: "arcane", name: "Arcane", sdk: 1, version: "1.2.0", resources: ["agents", "projects", "containers"],
   origin: null, auth: "api-key", routes: [/^\/api\/app\/version$/, /^\/api\/agents(?:\/[\w-]+\/(projects|containers))?$/],
   async *sync(host) {
     const version = row(await host.get("/api/app/version")).currentVersion;
+    const doProbe = process.env.DENATLAS_PROBE_WEBUI === "true";
     for await (const agent of pages(host, "/api/agents")) {
       const key = id(agent.id);
       const agentUrl = safeOriginUrl(agent.apiUrl);
+      const agentHost = agentUrl ? new URL(agentUrl).hostname : "";
       yield {
         externalId: `agent:${key}`,
         text: text(
@@ -210,13 +245,28 @@ export const arcane: Connector = {
         ),
       };
       if (agent.connected === false) continue;
-      for (const kind of ["projects", "containers"]) {
-        for await (const entry of pages(host, `/api/agents/${key}/${kind}`)) {
-          const detail = kind === "projects"
-            ? text(entry.name, entry.status, entry.gitOpsSyncMode)
-            : containerText(entry, agentUrl);
-          yield { externalId: `${kind}:${key}:${id(entry.id)}`, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
-        }
+      for await (const entry of pages(host, `/api/agents/${key}/projects`)) {
+        const detail = text(entry.name, entry.status, entry.gitOpsSyncMode);
+        yield { externalId: `projects:${key}:${id(entry.id)}`, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
+      }
+      const containers: Row[] = [];
+      for await (const entry of pages(host, `/api/agents/${key}/containers`)) {
+        containers.push(entry);
+      }
+      const probes =
+        doProbe && isPrivateLanIpv4(agentHost)
+          ? await mapWithConcurrency(containers, 16, async (c) => {
+              if (String(c.state ?? "").toLowerCase() !== "running") return null;
+              for (const port of candidateContainerPorts(c).slice(0, 4)) {
+                const hit = await probeWebUi(agentHost, port, { timeoutMs: 1500 });
+                if (hit) return hit;
+              }
+              return null;
+            })
+          : containers.map(() => null);
+      for (let i = 0; i < containers.length; i++) {
+        const detail = containerText(containers[i], agentUrl, probes[i]);
+        yield { externalId: `containers:${key}:${id(containers[i].id)}`, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
       }
     }
   },

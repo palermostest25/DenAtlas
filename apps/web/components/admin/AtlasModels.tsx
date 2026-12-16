@@ -95,6 +95,7 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
     instructions: "",
     organizeInstructions: "",
     syncHours: 6,
+    probeWebUi: true,
     ...opts,
   });
   function change(patch: Partial<Options>) {
@@ -502,6 +503,14 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
                     onChange={(e) => change({ autoTags: e.target.checked })}
                   />
                   {t("atlas.auto_tags")}
+                </label>
+                <label className="flex items-center gap-2 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={preferences.probeWebUi}
+                    onChange={(e) => change({ probeWebUi: e.target.checked })}
+                  />
+                  {t("atlas.probe_web_ui")}
                 </label>
                 <label className={label + " sm:col-span-2"}>
                   {t("atlas.instructions")}

@@ -83,9 +83,19 @@ it("keeps scoped keys encrypted and requires a new key to change a destination",
       lan: true,
     });
     expect(settings("owner").truenas?.origin).toBe("https://192.168.1.2");
+    save("owner", "network", {
+      origin: "192.168.1.0/24",
+      detail: "80, 443, 8123",
+      key: "",
+    });
+    expect(settings("owner").network?.origin).toBe("192.168.1.0/24");
+    expect(() =>
+      save("owner", "network", { origin: "8.8.8.0/24", detail: "", key: "" }),
+    ).toThrow();
     save("owner", "github", null);
     save("owner", "proxmox", null);
     save("owner", "truenas", null);
+    save("owner", "network", null);
     save("owner", "assistant", null);
     expect(settings("owner")).toEqual({});
   } finally {

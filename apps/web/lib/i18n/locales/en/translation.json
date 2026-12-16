@@ -257,7 +257,10 @@
     "github_token_mode": "Personal access token",
     "github_username": "GitHub username",
     "proxmox_lan": "Allow self-signed HTTPS certificate on this private network",
-    "proxmox_hint": "Use root@pam (or a read-only PVEAudit user@pam) with password, or an API token."
+    "proxmox_hint": "Use root@pam (or a read-only PVEAudit user@pam) with password, or an API token.",
+    "probe_web_ui": "Read-only crawl LAN Web UIs during sync to detect exact ports and page titles",
+    "network_subnets": "Private LAN subnets or IPs (CIDR, comma-separated)",
+    "network_ports": "Web UI ports to probe (optional)"
   },
   "common": {
     "default": "Default",

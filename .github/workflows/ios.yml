@@ -12,26 +12,31 @@ jobs:
     runs-on: macos-26
     permissions:
       contents: read
-    env:
-      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
-      EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v4.3.1
         with:
           persist-credentials: false
-      - uses: $/tooling/github/setup
-      - working-directory: apps/mobile
+      - working-directory: apps/ios
         run: |
-          pnpm exec expo prebuild --platform ios --no-install
-          cd ios
-          pod install
-          xcodebuild -workspace DenAtlas.xcworkspace -scheme DenAtlas -sdk iphonesimulator -configuration Release -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
-          ditto -c -k --keepParent build/Build/Products/Release-iphonesimulator/DenAtlas.app DenAtlas-simulator.zip
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project DenAtlas.xcodeproj -scheme DenAtlas -sdk iphoneos -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir -p Payload
+          cp -R build-device/Build/Products/Release-iphoneos/DenAtlas.app Payload/DenAtlas.app
+          zip -qry DenAtlas-ios-unsigned.ipa Payload
+          xcodebuild -project DenAtlas.xcodeproj -scheme DenAtlas -sdk iphonesimulator -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO
+          ditto -c -k --keepParent build-sim/Build/Products/Release-iphonesimulator/DenAtlas.app DenAtlas-ios-simulator.zip
       - uses: actions/upload-artifact@v4.6.2
         with:
-          name: denatlas-ios-simulator
+          name: denatlas-ios-native
           if-no-files-found: error
-          path: apps/mobile/ios/DenAtlas-simulator.zip
+          path: |
+            apps/ios/DenAtlas-ios-unsigned.ipa
+            apps/ios/DenAtlas-ios-simulator.zip
   build:
     if: github.repository == 'karakeep-app/karakeep' && github.event_name == 'push'
     runs-on: xcode-27

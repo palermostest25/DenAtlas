@@ -26,6 +26,7 @@ export const options = z.strictObject({
   instructions: z.string().trim().max(1000).default(""),
   organizeInstructions: z.string().trim().max(1000).default(""),
   syncHours: z.number().int().min(0).max(168).default(6),
+  probeWebUi: z.boolean().default(true),
 });
 export type Options = z.output<typeof options>;
 export interface Endpoint {

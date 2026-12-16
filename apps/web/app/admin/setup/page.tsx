@@ -28,8 +28,9 @@ const sources = [
   ["github", "GitHub", GitBranch],
   ["arcane", "Arcane", Server],
   ["proxmox", "Proxmox VE", Server],
-  ["todoist", "Todoist", ListChecks],
   ["truenas", "TrueNAS", HardDrive],
+  ["network", "Home Network Discovery", Compass],
+  ["todoist", "Todoist", ListChecks],
   ["gitlab", "GitLab", GitBranch],
   ["gitea", "Gitea", GitBranch],
   ["linkwarden", "Linkwarden", Database],
@@ -340,10 +341,14 @@ export default function Setup() {
                           name !== "todoist" &&
                           name !== "raindrop" && (
                             <label className="grid gap-2">
-                              {t("atlas.address")}
+                              {t(
+                                name === "network"
+                                  ? "atlas.network_subnets"
+                                  : "atlas.address",
+                              )}
                               <Input
                                 name="origin"
-                                type="url"
+                                type={name === "network" ? "text" : "url"}
                                 required
                                 defaultValue={saved?.origin}
                                 placeholder={
@@ -355,7 +360,9 @@ export default function Setup() {
                                         ? "http://192.168.1.10"
                                         : name === "truenas"
                                           ? "https://192.168.1.2"
-                                          : "https://server.example"
+                                          : name === "network"
+                                            ? "192.168.1.0/24"
+                                            : "https://server.example"
                                 }
                               />
                             </label>
@@ -437,10 +444,16 @@ export default function Setup() {
                             </p>
                           </>
                         )}
-                        {(name === "json" || name === "truenas") && (
+                        {(name === "json" ||
+                          name === "truenas" ||
+                          name === "network") && (
                           <label className="grid gap-2">
                             {t(
-                              name === "json" ? "atlas.path" : "atlas.datasets",
+                              name === "json"
+                                ? "atlas.path"
+                                : name === "network"
+                                  ? "atlas.network_ports"
+                                  : "atlas.datasets",
                             )}
                             <Input
                               name="detail"
@@ -449,26 +462,30 @@ export default function Setup() {
                               placeholder={
                                 name === "json"
                                   ? "/items.json"
-                                  : name === "truenas"
-                                    ? "Optional datasets (e.g. pool/media)"
-                                    : ""
+                                  : name === "network"
+                                    ? "80, 443, 3000, 8080, 8123, 9000 (blank = common web ports)"
+                                    : name === "truenas"
+                                      ? "Optional datasets (e.g. pool/media)"
+                                      : ""
                               }
                             />
                           </label>
                         )}
-                        {name !== "json" && !(name === "github" && login) && (
-                          <label className="grid gap-2">
-                            {t(login ? "atlas.password" : "atlas.access_key")}
-                            <Input
-                              key={String(login)}
-                              name="key"
-                              type="password"
-                              autoComplete="new-password"
-                              required={!saved}
-                              placeholder={saved ? t("atlas.keep") : ""}
-                            />
-                          </label>
-                        )}
+                        {name !== "json" &&
+                          name !== "network" &&
+                          !(name === "github" && login) && (
+                            <label className="grid gap-2">
+                              {t(login ? "atlas.password" : "atlas.access_key")}
+                              <Input
+                                key={String(login)}
+                                name="key"
+                                type="password"
+                                autoComplete="new-password"
+                                required={!saved}
+                                placeholder={saved ? t("atlas.keep") : ""}
+                              />
+                            </label>
+                          )}
                         <div className="flex flex-wrap gap-2">
                           <Button disabled={busy} type="submit">
                             {t("atlas.save_config")}

@@ -12,30 +12,29 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    env:
-      SENTRY_DISABLE_AUTO_UPLOAD: 'true'
-      EXPO_NO_TELEMETRY: '1'
     steps:
       - uses: actions/checkout@v4.3.1
         with:
           persist-credentials: false
-      - uses: $/tooling/github/setup
       - uses: actions/setup-java@v4.8.0
         with:
           distribution: temurin
           java-version: '17'
-      - working-directory: apps/mobile
+      - uses: android-actions/setup-android@v3.2.2
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - working-directory: apps/android
         run: |
-          pnpm exec expo prebuild --platform android --no-install
-          cd android
-          ./gradlew :app:assembleRelease :app:bundleRelease --max-workers 2 -Dorg.gradle.jvmargs="-Xmx6144m -XX:MaxMetaspaceSize=1024m" -PreactNativeArchitectures=arm64-v8a,x86_64
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.11.1/bin/gradle :app:assembleRelease :app:bundleRelease --no-daemon
       - uses: actions/upload-artifact@v4.6.2
         with:
-          name: denatlas-android-test-key
+          name: denatlas-android-native
           if-no-files-found: error
           path: |
-            apps/mobile/android/app/build/outputs/apk/release/*.apk
-            apps/mobile/android/app/build/outputs/bundle/release/*.aab
+            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/bundle/release/*.aab
   build:
     if: github.repository == 'karakeep-app/karakeep' && github.event_name == 'push'
     runs-on: ubuntu-latest

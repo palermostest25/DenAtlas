@@ -77,7 +77,7 @@ const VALID_SORTS = new Set([
 // Connected infrastructure and task sources stay out of AI answers unless the
 // owner picks the "all" scope. Personal bookmarks and notes are included.
 const INFRA_SOURCE =
-  /^(github|gitlab|gitea|arcane|proxmox|truenas|homeassistant|paperless|json|todoist):/;
+  /^(github|gitlab|gitea|arcane|proxmox|truenas|network|homeassistant|paperless|json|todoist):/;
 
 const importItem = z.strictObject({
   url: z.string().max(4000).optional(),
@@ -181,10 +181,7 @@ async function handle(request: Request) {
   const importAction = url.searchParams.has("import");
   if (importAction && auth.type !== "session")
     return reply({ error: "Session required." }, 403);
-  if (
-    (home || organizeAction || librarian) &&
-    (auth.type !== "session" || user.role !== "admin")
-  )
+  if ((home || organizeAction || librarian) && user.role !== "admin")
     return reply({}, 403);
   const assistant = url.searchParams.has("conversation");
   if (assistant && auth.type !== "session")

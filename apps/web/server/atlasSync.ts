@@ -70,7 +70,8 @@ export async function importSingleSource(
 ) {
   const value = settings(owner)[name];
   if (!value || isSlot(name)) throw Error("Connection not found");
-  const items = await readSource(name, value, signal);
+  const { prefs } = routing(owner);
+  const items = await readSource(name, value, signal, prefs.probeWebUi);
   let added = 0;
   for (const item of items) {
     const requestId = connectorRequestId(

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { id, row, rows } from "./sdk.ts";
+import { isPrivateLanIpv4, mapWithConcurrency, probeWebUi } from "./probe.ts";
+import type { WebUiProbeResult } from "./probe.ts";
 
 type Rpc = (method: string, params: unknown[]) => Promise<unknown>;
 
@@ -324,6 +326,32 @@ export async function* discover(
     appList = [];
   }
 
+  const doProbe =
+    process.env.DENATLAS_PROBE_WEBUI === "true" && isPrivateLanIpv4(host);
+  const probedPorts = new Map<number, WebUiProbeResult>();
+  if (doProbe && appList.length) {
+    const runningPorts = new Set<number>();
+    for (const app of appList) {
+      if (String(app.state ?? "").toUpperCase() !== "RUNNING") continue;
+      const workloads =
+        app.active_workloads && typeof app.active_workloads === "object"
+          ? (app.active_workloads as Record<string, unknown>)
+          : {};
+      for (const p of extractPorts(workloads.used_ports)) {
+        if (p.protocol === "tcp" && !NON_WEB_PORTS.has(p.hostPort)) {
+          runningPorts.add(p.hostPort);
+        }
+      }
+    }
+    const portsArr = [...runningPorts];
+    const hits = await mapWithConcurrency(portsArr, 16, (port) =>
+      probeWebUi(host, port, { timeoutMs: 1600 }),
+    );
+    for (let i = 0; i < portsArr.length; i++) {
+      if (hits[i]) probedPorts.set(portsArr[i], hits[i]!);
+    }
+  }
+
   for (const app of appList) {
     const name = String(app.name ?? "").trim();
     if (!name) continue;
@@ -354,7 +382,13 @@ export async function* discover(
 
     const portalUrl = pickPortal(app.portals, host);
     const webPort = pickWebPort(allPorts);
-    const appUrl = portalUrl ?? (webPort ? `http://${host}:${webPort}` : null);
+    const appProbe =
+      (webPort ? probedPorts.get(webPort) : undefined) ??
+      allPorts
+        .map((p) => probedPorts.get(p.hostPort))
+        .find((x): x is WebUiProbeResult => Boolean(x));
+    const appUrl =
+      portalUrl ?? appProbe?.url ?? (webPort ? `http://${host}:${webPort}` : null);
 
     // Emit sub-services for multi-container stacks without a single unified Web UI portal (e.g. arr behind gluetun)
     const appContainers = containers.filter((c) => {
@@ -363,6 +397,7 @@ export async function* discover(
       return svc && !SIDECAR_RE.test(img) && !SIDECAR_RE.test(svc);
     });
     const emittedSubServices: string[] = [];
+    const claimedPorts = new Set<number>();
     if (!portalUrl && appContainers.length > 1) {
       for (const c of appContainers) {
         const svcName = String(c.service_name ?? "").trim();
@@ -372,19 +407,32 @@ export async function* discover(
         const ownPorts = extractPorts(c.port_config);
         let svcPort = pickWebPort(ownPorts);
         if (!svcPort) {
-          // Match against shared proxy/VPN container's forwarded container_port -> host_port
+          // Match by probed Web UI title first, then by known container port
+          const titleMatch = allPorts.find((p) => {
+            const hit = probedPorts.get(p.hostPort);
+            return (
+              hit &&
+              hit.title.toLowerCase().includes(svcName.toLowerCase())
+            );
+          });
+          if (titleMatch) svcPort = titleMatch.hostPort;
+        }
+        if (!svcPort) {
           const matched = allPorts.find((p) => {
             const re = KNOWN_CONTAINER_PORTS[p.containerPort];
             return re && (re.test(svcName) || re.test(cImg));
           });
           if (matched) svcPort = matched.hostPort;
         }
-        const svcUrl = svcPort ? `http://${host}:${svcPort}` : null;
+        const hit = svcPort ? probedPorts.get(svcPort) : undefined;
+        if (svcPort) claimedPorts.add(svcPort);
+        const svcUrl = hit?.url ?? (svcPort ? `http://${host}:${svcPort}` : null);
         emittedSubServices.push(
-          svcPort ? `${svcName} (:${svcPort})` : svcName,
+          svcPort ? `${hit?.title || svcName} (:${svcPort})` : svcName,
         );
         const lines = [
-          `${svcName} (TrueNAS app ${name}) — ${cState} service on ${host}`,
+          `${hit?.title || svcName} (TrueNAS app ${name}) — ${cState} service on ${host}`,
+          hit?.description ?? "",
           cImg ? `Image: ${cImg}` : "",
           svcUrl ?? "",
         ].filter(Boolean);
@@ -396,6 +444,28 @@ export async function* discover(
           text,
         };
       }
+      // Also emit any remaining probed Web UI ports on this stack that weren't matched by name
+      for (const p of allPorts) {
+        if (claimedPorts.has(p.hostPort)) continue;
+        const hit = probedPorts.get(p.hostPort);
+        if (!hit) continue;
+        claimedPorts.add(p.hostPort);
+        const label = hit.title || `${name} :${p.hostPort}`;
+        emittedSubServices.push(`${label} (:${p.hostPort})`);
+        const text = [
+          `${label} (TrueNAS app ${name}) — web service on ${host}:${p.hostPort}`,
+          hit.description,
+          hit.url,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        checkNoLeak(text, token);
+        yield {
+          source,
+          externalId: `app:${name}:port:${p.hostPort}`,
+          text,
+        };
+      }
     }
 
     const portSummary = [...new Set(allPorts.map((p) => p.hostPort))]
@@ -404,7 +474,10 @@ export async function* discover(
       .join(", ");
     const lines = [
       `${title}${title.toLowerCase() !== name.toLowerCase() ? ` (${name})` : ""} — TrueNAS app (${state}) on ${host}`,
-      desc,
+      desc || appProbe?.description || "",
+      appProbe?.title && appProbe.title.toLowerCase() !== title.toLowerCase()
+        ? `Web UI: ${appProbe.title}`
+        : "",
       images.length ? `Image: ${images.join(", ")}` : "",
       emittedSubServices.length
         ? `Services: ${emittedSubServices.join(", ")}`
