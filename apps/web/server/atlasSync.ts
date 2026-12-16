@@ -192,3 +192,24 @@ export function ensureAutoSync(db: Connection, owner: string) {
 export function syncStatus(db: Connection, owner: string): SyncState {
   return ensureAutoSync(db, owner);
 }
+
+export function bootstrapAutoSync(db: Connection) {
+  const g = globalThis as { __atlasAutoSyncBootstrapped?: boolean };
+  if (g.__atlasAutoSyncBootstrapped) return;
+  g.__atlasAutoSyncBootstrapped = true;
+  try {
+    const admins = db
+      .prepare("SELECT id FROM user WHERE role = 'admin'")
+      .all() as { id: string }[];
+    for (const admin of admins) {
+      try {
+        ensureAutoSync(db, admin.id);
+      } catch {
+        // Ignore users without initialized settings
+      }
+    }
+  } catch {
+    // Database may not be migrated yet during build/test
+    g.__atlasAutoSyncBootstrapped = false;
+  }
+}

@@ -353,12 +353,16 @@ export default function Setup() {
                                       ? "https://192.168.1.3:8006"
                                       : name === "arcane"
                                         ? "http://192.168.1.10"
-                                        : "https://server.example"
+                                        : name === "truenas"
+                                          ? "https://192.168.1.2"
+                                          : "https://server.example"
                                 }
                               />
                             </label>
                           )}
-                        {(name === "arcane" || name === "proxmox") && (
+                        {(name === "arcane" ||
+                          name === "proxmox" ||
+                          name === "truenas") && (
                           <label className="flex gap-2">
                             <input
                               type="checkbox"
@@ -440,13 +444,13 @@ export default function Setup() {
                             )}
                             <Input
                               name="detail"
-                              required
+                              required={name === "json"}
                               defaultValue={saved?.detail}
                               placeholder={
                                 name === "json"
                                   ? "/items.json"
                                   : name === "truenas"
-                                    ? "pool/music"
+                                    ? "Optional datasets (e.g. pool/media)"
                                     : ""
                               }
                             />

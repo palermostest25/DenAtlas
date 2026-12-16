@@ -113,7 +113,9 @@ export function resolveConnection(
   else {
     const url = new URL(value.origin);
     const lanHttpAllowed =
-      value.lan && (isSlot(name) || name === "arcane") && privateAddress(url);
+      value.lan &&
+      (isSlot(name) || name === "arcane" || name === "truenas") &&
+      privateAddress(url);
     if (
       (url.protocol !== "https:" && !lanHttpAllowed) ||
       url.username ||
@@ -139,8 +141,7 @@ export function resolveConnection(
       value.key = previous.key;
     if (!value.key && !value.anonymous) throw Error("Missing credential");
   }
-  if ((isSlot(name) || name === "truenas") && !value.detail)
-    throw Error("Missing detail");
+  if (isSlot(name) && !value.detail) throw Error("Missing detail");
   return value;
 }
 
@@ -237,7 +238,10 @@ export async function readSource(
       ["DENATLAS_" + prefix + "_TOKEN"]: value.key,
       JSON_PATH: value.detail,
       TRUENAS_DATASETS: JSON.stringify(
-        value.detail.split(",").map((s) => s.trim()),
+        value.detail
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
       ),
     },
   });

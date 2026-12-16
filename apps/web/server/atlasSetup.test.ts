@@ -76,8 +76,16 @@ it("keeps scoped keys encrypted and requires a new key to change a destination",
       lan: true,
     });
     expect(settings("owner").proxmox?.origin).toBe("https://192.168.1.3:8006");
+    save("owner", "truenas", {
+      origin: "https://192.168.1.2",
+      detail: "",
+      key: "fixture-api-key",
+      lan: true,
+    });
+    expect(settings("owner").truenas?.origin).toBe("https://192.168.1.2");
     save("owner", "github", null);
     save("owner", "proxmox", null);
+    save("owner", "truenas", null);
     save("owner", "assistant", null);
     expect(settings("owner")).toEqual({});
   } finally {
