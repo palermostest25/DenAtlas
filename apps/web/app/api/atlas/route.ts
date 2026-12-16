@@ -17,7 +17,8 @@ import {
   stopLibrarian,
 } from "@/server/atlasLibrarian";
 import { route, sensitive } from "@/server/atlasModels";
-import { routing } from "@/server/atlasSetup";
+import { routing, saveOrganizeInstructions } from "@/server/atlasSetup";
+import { ensureAutoSync, syncAllSources, syncStatus } from "@/server/atlasSync";
 import { z } from "zod";
 
 import {
@@ -37,6 +38,7 @@ import {
   receiptEntries,
   recall,
   saveStructure,
+  syncKarakeepBookmarks,
   undo,
   unindexedEvidence,
 } from "@karakeep/db/atlas";
@@ -75,7 +77,7 @@ const VALID_SORTS = new Set([
 // Connected infrastructure and task sources stay out of AI answers unless the
 // owner picks the "all" scope. Personal bookmarks and notes are included.
 const INFRA_SOURCE =
-  /^(github|gitlab|gitea|arcane|truenas|homeassistant|paperless|json|todoist):/;
+  /^(github|gitlab|gitea|arcane|proxmox|truenas|homeassistant|paperless|json|todoist):/;
 
 const importItem = z.strictObject({
   url: z.string().max(4000).optional(),
@@ -215,10 +217,13 @@ async function handle(request: Request) {
       });
     }
     if (librarian) {
-      const { targets } = routing(user.id);
+      const { targets, prefs } = routing(user.id);
+      const sync = syncStatus(db.$client, user.id);
       return reply({
         ...librarianStatus(db.$client, user.id),
         hasModels: !!targets.length,
+        organizeInstructions: prefs.organizeInstructions,
+        sync,
       });
     }
     if (wantCatalog) {
@@ -338,23 +343,72 @@ async function handle(request: Request) {
     }
 
     if (librarian) {
-      const { action } = z
-        .strictObject({ action: z.enum(["start", "stop", "tidy", "retry"]) })
+      const parsed = z
+        .strictObject({
+          action: z.enum([
+            "start",
+            "stop",
+            "tidy",
+            "retry",
+            "reorganize",
+            "sync_bookmarks",
+            "sync_all",
+          ]),
+          instructions: z.string().trim().max(1000).optional(),
+          saveInstructions: z.boolean().optional(),
+          includeEdited: z.boolean().optional(),
+        })
         .parse(body);
-      if (action === "stop") stopLibrarian(user.id);
-      else {
+      if (parsed.action === "stop") {
+        stopLibrarian(user.id);
+      } else if (parsed.action === "sync_bookmarks") {
+        const res = syncKarakeepBookmarks(db.$client, user.id);
+        const { targets, prefs } = routing(user.id);
+        if (res.added > 0 && prefs.ingest && targets.length) {
+          startLibrarian(db.$client, user.id, targets, prefs, "organize");
+        }
+        return reply({
+          ...librarianStatus(db.$client, user.id),
+          hasModels: !!targets.length,
+          organizeInstructions: prefs.organizeInstructions,
+          sync: ensureAutoSync(db.$client, user.id),
+          syncedBookmarks: res,
+        });
+      } else if (parsed.action === "sync_all") {
+        const sync = await syncAllSources(db.$client, user.id, request.signal);
+        const { targets, prefs } = routing(user.id);
+        return reply({
+          ...librarianStatus(db.$client, user.id),
+          hasModels: !!targets.length,
+          organizeInstructions: prefs.organizeInstructions,
+          sync,
+        });
+      } else {
         const { targets, prefs } = routing(user.id);
         if (!targets.length)
           return reply({ error: "Configure an AI model in Setup first." }, 409);
+        if (parsed.saveInstructions && parsed.instructions !== undefined) {
+          saveOrganizeInstructions(user.id, parsed.instructions);
+        }
         startLibrarian(
           db.$client,
           user.id,
           targets,
           prefs,
-          action === "start" ? "organize" : action,
+          parsed.action === "start" ? "organize" : parsed.action,
+          {
+            instructions: parsed.instructions,
+            includeEdited: parsed.includeEdited,
+          },
         );
       }
-      return reply(librarianStatus(db.$client, user.id));
+      const { targets, prefs } = routing(user.id);
+      return reply({
+        ...librarianStatus(db.$client, user.id),
+        hasModels: !!targets.length,
+        organizeInstructions: prefs.organizeInstructions,
+        sync: ensureAutoSync(db.$client, user.id),
+      });
     }
 
     if (importAction) {

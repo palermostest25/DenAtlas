@@ -15,10 +15,13 @@ import {
   queryDatabase,
   receiptEntries,
   recall,
+  requeueAll,
   saveStructure,
   splitNoteReceipt,
+  syncKarakeepBookmarks,
   undo,
   unindexedEvidence,
+  unsyncedBookmarkCount,
 } from "../packages/db/atlas.ts";
 import {
   clearConversation,
@@ -448,6 +451,47 @@ test("structured knowledge database: tags, facts, FTS aliases, facets, split not
         `expected ${table} empty after undo`,
       );
     }
+  } finally {
+    db.close();
+  }
+});
+
+test("Karakeep bookmarks bridge cleanly into Atlas without duplicates and support requeueAll", () => {
+  const db = fixture();
+  try {
+    db.exec(`
+      INSERT INTO bookmarks(id,userId,createdAt,lastSavedAt,title,source) VALUES
+        ('bm1','one',1700000000,1700000000,'Stirling PDF','import'),
+        ('bm2','two',1700000000,1700000000,'Other user','import');
+      INSERT INTO bookmarkLinks(id,url,description) VALUES
+        ('bm1','https://stirlingpdf.example','PDF toolkit'),
+        ('bm2','https://other.example','Private');
+      INSERT INTO bookmarkTags(id,userId,createdAt,name) VALUES ('t1','one',1,'PDF');
+      INSERT INTO tagsOnBookmarks(bookmarkId,tagId) VALUES ('bm1','t1');
+    `);
+    assert.equal(unsyncedBookmarkCount(db, "one"), 1);
+    const synced = syncKarakeepBookmarks(db, "one");
+    assert.equal(synced.added, 1);
+    assert.equal(unsyncedBookmarkCount(db, "one"), 0);
+    // Re-running is a no-op and never duplicates
+    assert.equal(syncKarakeepBookmarks(db, "one").added, 0);
+    const cat = databaseCatalog(db, "one", true);
+    assert.equal(cat.totalAtlas, 1);
+    assert.equal(cat.totalBookmarks, 0);
+    assert.equal(cat.totalRecords, 1);
+    const matches = queryDatabase(db, "one", { q: "Stirling" }).records;
+    assert.equal(matches.length, 1);
+    assert.deepEqual(matches[0].tags, ["pdf"]);
+    saveStructure(db, "one", matches[0].evidenceId, {
+      kind: "service",
+      title: "Stirling-PDF",
+      summary: "Local PDF manipulation tool",
+      tags: ["pdf", "homelab"],
+      status: "indexed",
+      aiModel: "demo",
+    });
+    assert.equal(requeueAll(db, "one"), 1);
+    assert.equal(unindexedEvidence(db, "one", 10, false).length, 1);
   } finally {
     db.close();
   }

@@ -1,23 +1,22 @@
-import { createHash } from "node:crypto";
 import { createContextFromRequest } from "@/server/api/client";
+import { startLibrarian } from "@/server/atlasLibrarian";
+import {
+  best,
+  complete,
+  modelConfig,
+  models,
+  slots,
+} from "@/server/atlasModels";
 import {
   connection,
   provider,
   publicSettings,
   resolveConnection,
-  readSource,
   routing,
   save,
   settings,
 } from "@/server/atlasSetup";
-import { startLibrarian } from "@/server/atlasLibrarian";
-import {
-  models,
-  modelConfig,
-  slots,
-  best,
-  complete,
-} from "@/server/atlasModels";
+import { ensureAutoSync, importSingleSource } from "@/server/atlasSync";
 import { z } from "zod";
 
 import { capture } from "@karakeep/db/atlas";
@@ -119,31 +118,20 @@ async function setup(request: Request) {
     if (body.action === "import") {
       const value = settings(user.id)[body.name];
       if (!value) return reply({}, 409);
-      const items = await readSource(body.name, value, request.signal);
-      for (const item of items) {
-        const requestId = createHash("sha256")
-          .update(JSON.stringify([item.source, item.externalId, item.text]))
-          .digest("hex");
-        capture(db.$client, user.id, {
-          ...item,
-          requestId:
-            requestId.slice(0, 8) +
-            "-" +
-            requestId.slice(8, 12) +
-            "-8" +
-            requestId.slice(13, 16) +
-            "-a" +
-            requestId.slice(17, 20) +
-            "-" +
-            requestId.slice(20, 32),
-        });
-      }
+      const result = await importSingleSource(
+        db.$client,
+        user.id,
+        body.name,
+        request.signal,
+      );
       const { targets, prefs } = routing(user.id);
       if (prefs.ingest && targets.length)
         startLibrarian(db.$client, user.id, targets, prefs);
-      return reply({ count: items.length });
+      ensureAutoSync(db.$client, user.id);
+      return reply({ count: result.total, added: result.added });
     }
     save(user.id, body.name, body.action === "save" ? body.value : null);
+    ensureAutoSync(db.$client, user.id);
     return reply(publicSettings(user.id));
   } catch {
     return reply({}, 400);

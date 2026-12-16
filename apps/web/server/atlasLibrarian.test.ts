@@ -210,3 +210,47 @@ it("merges tags the model reports as duplicates and ignores unknown ones", async
     db.close();
   }
 });
+
+it("passes owner organisation rules to the librarian model", async () => {
+  const db = makeDb();
+  try {
+    save(db, "Stirling PDF http://192.168.1.10:2071");
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      reply({
+        items: [
+          {
+            index: 0,
+            kind: "service",
+            title: "Stirling-PDF",
+            summary: "PDF tools on homelab",
+            tags: ["pdf", "homelab"],
+            keywords: ["merge pdf"],
+            facts: { port: "2071" },
+          },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const tally = counts();
+    await organiseBatch(
+      db,
+      "u1",
+      unindexedEvidence(db, "u1", 10, false),
+      [{ ...target, model: "rules-model" }],
+      options.parse({
+        organizeInstructions:
+          "Group homelab services by purpose like pdf and media.",
+      }),
+      [],
+      AbortSignal.timeout(5000),
+      tally,
+    );
+    expect(tally.indexed).toBe(1);
+    const sent = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(sent.messages[0].content).toContain(
+      "Group homelab services by purpose like pdf and media.",
+    );
+  } finally {
+    db.close();
+  }
+});

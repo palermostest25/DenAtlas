@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { github, arcane, todoist, json } from "./adapters.ts";
+import { github, githubUser, arcane, todoist, json } from "./adapters.ts";
 import { library, webhook } from "./example/library.ts";
 import { sync, validateConfig, type Connector } from "./sdk.ts";
 
@@ -118,4 +118,37 @@ test("Arcane sends the password once and uses only the access token for reads", 
     await assert.rejects(read(response), /Authentication failed/);
     assert.deepEqual(paths, ["/api/auth/login"]);
   }
+});
+
+test("GitHub public username sync works without a token and Arcane emits clickable service URLs", async () => {
+  const gh = githubUser("palermostest25", false);
+  const ghEvents = await Array.fromAsync(
+    sync(gh, { account: "pub" }, async (input) => {
+      const u = new URL(String(input));
+      if (u.pathname === "/users/palermostest25/starred") {
+        return Response.json([{ id: 42, full_name: "org/pdf-tool", description: "PDF toolkit", private: false }]);
+      }
+      return Response.json([]);
+    }),
+  );
+  assert.equal(ghEvents.length, 1);
+  assert.match(ghEvents[0].text, /https:\/\/github\.com\/org\/pdf-tool/);
+
+  const page = (...data: unknown[]) => ({ data, pagination: { hasNextPage: false } });
+  const arcaneEvents = await collect(arcane, [
+    { currentVersion: "3.2.0" },
+    page({ id: 0, name: "Arcane", apiUrl: "http://192.168.1.10", status: "online" }),
+    page(),
+    page({
+      id: "pdf1",
+      names: ["stirlingpdf"],
+      state: "running",
+      image: "stirlingtools/stirling-pdf:latest",
+      ports: [{ type: "tcp", publicPort: 2071, privatePort: 8080 }],
+      labels: { "org.opencontainers.image.title": "Stirling-PDF", "org.opencontainers.image.description": "Locally hosted PDF manipulation tool" },
+    }),
+  ]);
+  assert.match(arcaneEvents[0].text, /http:\/\/192\.168\.1\.10/);
+  assert.match(arcaneEvents[1].text, /http:\/\/192\.168\.1\.10:2071/);
+  assert.match(arcaneEvents[1].text, /PDF manipulation/);
 });

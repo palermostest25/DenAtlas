@@ -14,16 +14,17 @@ import serverConfig from "@karakeep/shared/config";
 
 import {
   isSlot,
+  modelConfig,
   options,
   privateAddress,
   slots,
-  modelConfig,
 } from "./atlasModels";
 import type { Target } from "./atlasModels";
 
 export const provider = z.enum([
   ...slots,
   "github",
+  "proxmox",
   "todoist",
   "arcane",
   "truenas",
@@ -80,28 +81,41 @@ export function settings(owner: string): Settings {
     );
 }
 
+const USERNAME_PROVIDERS = new Set<Provider>([
+  "arcane",
+  "truenas",
+  "proxmox",
+  "github",
+]);
+
 export function resolveConnection(
   current: Settings,
   name: Provider,
   value: Connection,
 ) {
-  if (value.username && name !== "arcane" && name !== "truenas")
-    throw Error("Password unsupported");
-  if (!isSlot(name) && (value.options || value.anonymous))
-    throw Error("Unsupported options");
-  if (!value.username) value.key = value.key.trim();
+  if (value.username && !USERNAME_PROVIDERS.has(name))
+    throw Error("Username unsupported");
+  if (!isSlot(name) && value.options) throw Error("Unsupported options");
+  if (!isSlot(name) && value.anonymous && name !== "github")
+    throw Error("Anonymous unsupported");
+  if (name === "github" && value.anonymous && !value.username?.trim())
+    throw Error("GitHub username required for public sync");
+  if (
+    name === "github" &&
+    value.username &&
+    !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/.test(value.username.trim())
+  )
+    throw Error("Invalid GitHub username");
+  if (!value.username || name === "github") value.key = value.key.trim();
   const previous = current[name];
   if (name === "github" || name === "todoist" || name === "raindrop")
     value.origin = "";
   else {
     const url = new URL(value.origin);
+    const lanHttpAllowed =
+      value.lan && (isSlot(name) || name === "arcane") && privateAddress(url);
     if (
-      (url.protocol !== "https:" &&
-        !(
-          value.lan &&
-          (isSlot(name) || name === "arcane") &&
-          privateAddress(url)
-        )) ||
+      (url.protocol !== "https:" && !lanHttpAllowed) ||
       url.username ||
       url.password ||
       url.search ||
@@ -129,10 +143,8 @@ export function resolveConnection(
     throw Error("Missing detail");
   return value;
 }
-export function save(owner: string, name: Provider, value: Connection | null) {
-  const current = settings(owner);
-  if (value) current[name] = resolveConnection(current, name, value);
-  else delete current[name];
+
+function persistSettings(owner: string, current: Settings) {
   const { file, key } = location(owner);
   const nonce = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, nonce);
@@ -146,6 +158,28 @@ export function save(owner: string, name: Provider, value: Connection | null) {
     flag: "wx",
   });
   renameSync(temp, file);
+}
+
+export function save(owner: string, name: Provider, value: Connection | null) {
+  const current = settings(owner);
+  if (value) current[name] = resolveConnection(current, name, value);
+  else delete current[name];
+  persistSettings(owner, current);
+}
+
+export function saveOrganizeInstructions(owner: string, instructions: string) {
+  const current = settings(owner);
+  if (!current.assistant) return false;
+  const existingOpts = current.assistant.options ?? options.parse({});
+  current.assistant = {
+    ...current.assistant,
+    options: options.parse({
+      ...existingOpts,
+      organizeInstructions: instructions.trim().slice(0, 1000),
+    }),
+  };
+  persistSettings(owner, current);
+  return true;
 }
 
 export function publicSettings(owner: string) {
@@ -186,13 +220,15 @@ export async function readSource(
   const args =
     name === "truenas"
       ? ["truenas.ts", "primary"]
-      : ["cli.ts", name, "primary"];
+      : name === "proxmox"
+        ? ["proxmox.ts", "primary"]
+        : ["cli.ts", name, "primary"];
   const prefix = name.toUpperCase();
   const { stdout } = await promisify(execFile)(process.execPath, args, {
     cwd: dir,
-    timeout: 90000,
+    timeout: 120000,
     signal,
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: 16 * 1024 * 1024,
     env: {
       NODE_ENV: "production",
       [prefix + "_USERNAME"]: value.username || undefined,

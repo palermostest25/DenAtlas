@@ -93,6 +93,8 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
     additional: "",
     fallback: true,
     instructions: "",
+    organizeInstructions: "",
+    syncHours: 6,
     ...opts,
   });
   function change(patch: Partial<Options>) {
@@ -424,15 +426,20 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
                     ["timeout", 5, 60],
                     ["tokens", 128, 4096],
                     ["citations", 1, 12],
+                    ["syncHours", 0, 168],
                   ] as const
                 ).map(([k, min, max]) => (
                   <label key={k} className={label}>
-                    {t(("atlas." + k) as "atlas.tokens")}
+                    {t(
+                      (k === "syncHours"
+                        ? "atlas.sync_hours"
+                        : "atlas." + k) as "atlas.tokens",
+                    )}
                     <Input
                       type="number"
                       min={min}
                       max={max}
-                      value={preferences[k] || ""}
+                      value={preferences[k]}
                       onChange={(e) => change({ [k]: Number(e.target.value) })}
                       onBlur={() =>
                         change({
@@ -503,6 +510,17 @@ function Profile({ name, saved }: { name: Slot; saved?: Saved }) {
                     maxLength={1000}
                     value={preferences.instructions}
                     onChange={(e) => change({ instructions: e.target.value })}
+                  />
+                </label>
+                <label className={label + " sm:col-span-2"}>
+                  {t("atlas.organize_instructions")}
+                  <textarea
+                    className={field}
+                    maxLength={1000}
+                    value={preferences.organizeInstructions}
+                    onChange={(e) =>
+                      change({ organizeInstructions: e.target.value })
+                    }
                   />
                 </label>
               </div>

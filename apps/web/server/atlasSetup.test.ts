@@ -52,6 +52,32 @@ it("keeps scoped keys encrypted and requires a new key to change a destination",
     expect(loaded?.options?.ingest).toBe(true);
     expect(loaded?.options?.schemaPlanning).toBe(true);
     expect(loaded?.options?.compactContext).toBe(true);
+    expect(loaded?.options?.syncHours).toBe(6);
+    const { saveOrganizeInstructions } = await import("./atlasSetup");
+    expect(
+      saveOrganizeInstructions("owner", "Group homelab apps by role"),
+    ).toBe(true);
+    expect(settings("owner").assistant?.options?.organizeInstructions).toBe(
+      "Group homelab apps by role",
+    );
+    save("owner", "github", {
+      origin: "",
+      detail: "",
+      key: "",
+      username: "palermostest25",
+      anonymous: true,
+    });
+    expect(settings("owner").github?.username).toBe("palermostest25");
+    save("owner", "proxmox", {
+      origin: "https://192.168.1.3:8006",
+      detail: "",
+      username: "root@pam",
+      key: "fixture-pw",
+      lan: true,
+    });
+    expect(settings("owner").proxmox?.origin).toBe("https://192.168.1.3:8006");
+    save("owner", "github", null);
+    save("owner", "proxmox", null);
     save("owner", "assistant", null);
     expect(settings("owner")).toEqual({});
   } finally {

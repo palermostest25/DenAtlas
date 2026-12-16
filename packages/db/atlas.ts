@@ -843,7 +843,13 @@ export function databaseCatalog(
   let totalBookmarks = 0;
   if (includeBookmarks) {
     const bm = db
-      .prepare("SELECT count(*) count FROM bookmarks WHERE userId=?")
+      .prepare(
+        `SELECT count(*) count FROM bookmarks b
+         WHERE b.userId=? AND NOT EXISTS (
+           SELECT 1 FROM atlasReceipts r
+           WHERE r.owner=b.userId AND r.externalId='karakeep:'||b.id
+         )`,
+      )
       .get(owner) as { count: number };
     totalBookmarks = bm.count;
     if (totalBookmarks > 0) {
@@ -851,7 +857,12 @@ export function databaseCatalog(
       const bmSources = db
         .prepare(
           `SELECT coalesce(source,'Bookmark') name, count(*) count
-           FROM bookmarks WHERE userId=? GROUP BY name`,
+           FROM bookmarks b
+           WHERE b.userId=? AND NOT EXISTS (
+             SELECT 1 FROM atlasReceipts r
+             WHERE r.owner=b.userId AND r.externalId='karakeep:'||b.id
+           )
+           GROUP BY name`,
         )
         .all(owner) as FacetCount[];
       for (const row of bmSources)
@@ -862,7 +873,10 @@ export function databaseCatalog(
            FROM tagsOnBookmarks attached
            JOIN bookmarkTags tag ON tag.id=attached.tagId
            JOIN bookmarks b ON b.id=attached.bookmarkId
-           WHERE b.userId=? AND tag.userId=?
+           WHERE b.userId=? AND tag.userId=? AND NOT EXISTS (
+             SELECT 1 FROM atlasReceipts r
+             WHERE r.owner=b.userId AND r.externalId='karakeep:'||b.id
+           )
            GROUP BY lower(tag.name) ORDER BY count DESC LIMIT 40`,
         )
         .all(owner, owner) as FacetCount[];
@@ -1084,7 +1098,10 @@ export function queryDatabase(
     (!kinds.length || kinds.includes("bookmark"));
 
   if (bookmarksAllowed) {
-    const bmWhere: string[] = ["bookmarks.userId=?"];
+    const bmWhere: string[] = [
+      "bookmarks.userId=?",
+      "NOT EXISTS (SELECT 1 FROM atlasReceipts r WHERE r.owner=bookmarks.userId AND r.externalId='karakeep:'||bookmarks.id)",
+    ];
     const bmParams: string[] = [owner];
     if (sources.length) {
       bmWhere.push(
@@ -1347,4 +1364,155 @@ export function requeueFailed(db: Connection, owner: string) {
       "UPDATE atlasRecords SET status='raw' WHERE owner=? AND status='failed'",
     )
     .run(owner).changes;
+}
+
+/** Requeue organised records so the AI librarian can reorganise with new instructions. */
+export function requeueAll(
+  db: Connection,
+  owner: string,
+  includeEdited = false,
+) {
+  const statuses = includeEdited
+    ? "('indexed','edited','failed')"
+    : "('indexed','failed')";
+  return db
+    .prepare(
+      `UPDATE atlasRecords SET status='raw' WHERE owner=? AND status IN ${statuses}`,
+    )
+    .run(owner).changes;
+}
+
+/** Count Karakeep bookmarks for this owner that haven't been bridged into Atlas yet. */
+export function unsyncedBookmarkCount(db: Connection, owner: string) {
+  const row = db
+    .prepare(
+      `SELECT count(*) count FROM bookmarks b
+       LEFT JOIN bookmarkLinks l ON l.id=b.id
+       LEFT JOIN bookmarkTexts t ON t.id=b.id
+       WHERE b.userId=?
+         AND (l.url IS NOT NULL OR trim(coalesce(t.text,b.title,b.note,'')) != '')
+         AND NOT EXISTS (
+           SELECT 1 FROM atlasReceipts r
+           WHERE r.owner=b.userId AND r.externalId='karakeep:'||b.id
+         )`,
+    )
+    .get(owner) as { count: number };
+  return row.count;
+}
+
+function deterministicUuid(parts: unknown[]) {
+  const hex = digest(parts);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** Bring Karakeep bookmarks (including mobile/web imports) into the unified Atlas database. */
+export function syncKarakeepBookmarks(db: Connection, owner: string) {
+  const rows = db
+    .prepare(
+      `SELECT b.id,
+        coalesce(b.title,l.title,l.url,substr(t.text,1,120),'') title,
+        l.url,
+        l.description,
+        t.text noteText,
+        b.note,
+        b.summary,
+        coalesce(b.source,'Bookmark') source,
+        strftime('%Y-%m-%dT%H:%M:%SZ',b.lastSavedAt,'unixepoch') createdAt,
+        (SELECT group_concat(tag.name,char(31)) FROM tagsOnBookmarks attached
+         JOIN bookmarkTags tag ON tag.id=attached.tagId
+         WHERE attached.bookmarkId=b.id AND tag.userId=b.userId) rawTags,
+        (SELECT group_concat(list.name,char(31)) FROM bookmarksInLists bl
+         JOIN bookmarkLists list ON list.id=bl.listId
+         WHERE bl.bookmarkId=b.id AND list.userId=b.userId) rawLists
+       FROM bookmarks b
+       LEFT JOIN bookmarkLinks l ON l.id=b.id
+       LEFT JOIN bookmarkTexts t ON t.id=b.id
+       WHERE b.userId=?
+         AND NOT EXISTS (
+           SELECT 1 FROM atlasReceipts r
+           WHERE r.owner=b.userId AND r.externalId='karakeep:'||b.id
+         )
+       ORDER BY b.lastSavedAt DESC`,
+    )
+    .all(owner) as {
+    id: string;
+    title: string;
+    url: string | null;
+    description: string | null;
+    noteText: string | null;
+    note: string | null;
+    summary: string | null;
+    source: string;
+    createdAt: string;
+    rawTags: string | null;
+    rawLists: string | null;
+  }[];
+
+  let added = 0;
+  let skipped = 0;
+  for (const bm of rows) {
+    let url: string | null = null;
+    if (bm.url) {
+      try {
+        const u = new URL(bm.url.trim());
+        if (u.protocol === "http:" || u.protocol === "https:") url = u.href;
+      } catch {
+        url = null;
+      }
+    }
+    const title = bm.title.replace(/\s+/g, " ").trim().slice(0, 300);
+    const notes = [bm.noteText, bm.description, bm.summary, bm.note]
+      .map((s) => (s ?? "").trim())
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 4000);
+    if ((bm.url && !url) || (!url && !title && !notes)) {
+      skipped++;
+      continue;
+    }
+    const lists = bm.rawLists
+      ? bm.rawLists
+          .split("\x1f")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    const tags = [...(bm.rawTags ? bm.rawTags.split("\x1f") : []), ...lists]
+      .map(normalizeTag)
+      .filter(Boolean)
+      .slice(0, 10);
+    const text = [url ? `${title} ${url}`.trim() : title, notes]
+      .filter(Boolean)
+      .join("\n");
+    const why =
+      [bm.note?.trim(), lists.length ? `Lists: ${lists.join(" › ")}` : ""]
+        .filter(Boolean)
+        .join(" · ")
+        .slice(0, 2000) || undefined;
+    const sourceLabel =
+      bm.source === "import" ? "Bookmarks Import" : bm.source || "Bookmark";
+    const externalId = `karakeep:${bm.id}`;
+    const requestId = deterministicUuid(["karakeep-bridge", owner, bm.id]);
+    try {
+      const res = capture(
+        db,
+        owner,
+        { requestId, text, why, source: sourceLabel, externalId },
+        bm.createdAt || new Date().toISOString(),
+      );
+      const entries = receiptEntries(db, owner, res.receiptId);
+      for (const entry of entries?.entries ?? []) {
+        saveStructure(db, owner, entry.evidenceId, {
+          title: entry.title,
+          kind: entry.url ? "link" : "note",
+          tags,
+          status: "raw",
+          aiModel: null,
+        });
+      }
+      added++;
+    } catch {
+      skipped++;
+    }
+  }
+  return { added, skipped, total: rows.length };
 }

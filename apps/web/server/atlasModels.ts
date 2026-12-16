@@ -24,6 +24,8 @@ export const options = z.strictObject({
   fallback: z.boolean().default(true),
   additional: z.string().trim().max(256).default(""),
   instructions: z.string().trim().max(1000).default(""),
+  organizeInstructions: z.string().trim().max(1000).default(""),
+  syncHours: z.number().int().min(0).max(168).default(6),
 });
 export type Options = z.output<typeof options>;
 export interface Endpoint {

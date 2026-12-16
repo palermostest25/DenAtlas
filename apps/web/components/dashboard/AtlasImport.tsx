@@ -165,6 +165,7 @@ const IMPORTABLE = [
   "linkwarden",
   "raindrop",
   "github",
+  "proxmox",
   "gitlab",
   "gitea",
   "arcane",

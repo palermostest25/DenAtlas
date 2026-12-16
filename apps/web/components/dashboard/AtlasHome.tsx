@@ -984,20 +984,48 @@ export default function AtlasHome({
             )}
             {!!evidence.length && (
               <div className="flex flex-wrap gap-2">
-                {evidence.map((item, i) => (
-                  <button
-                    type="button"
-                    key={item.id}
-                    className="max-w-full truncate rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs hover:bg-muted"
-                    onClick={() =>
-                      document
-                        .getElementById("source-" + i)
-                        ?.scrollIntoView({ block: "center" })
+                {evidence.map((item, i) => {
+                  const directUrl =
+                    item.url && /^https?:\/\//i.test(item.url)
+                      ? item.url
+                      : null;
+                  let hostLabel = "";
+                  if (directUrl) {
+                    try {
+                      hostLabel = new URL(directUrl).host;
+                    } catch {
+                      hostLabel = "";
                     }
-                  >
-                    [{i + 1}] {item.title}
-                  </button>
-                ))}
+                  }
+                  return directUrl ? (
+                    <a
+                      key={item.id}
+                      href={directUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-teal-700/25 bg-teal-50/60 px-2.5 py-1.5 text-xs font-medium text-teal-950 hover:bg-teal-100/80 dark:border-teal-500/30 dark:bg-teal-950/50 dark:text-teal-100 dark:hover:bg-teal-900/60"
+                    >
+                      <span className="truncate">
+                        [{i + 1}] {item.title}
+                        {hostLabel ? ` · ${hostLabel}` : ""}
+                      </span>
+                      <ExternalLink aria-hidden className="size-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className="max-w-full truncate rounded-md border bg-muted/50 px-2.5 py-1.5 text-xs hover:bg-muted"
+                      onClick={() =>
+                        document
+                          .getElementById("source-" + i)
+                          ?.scrollIntoView({ block: "center" })
+                      }
+                    >
+                      [{i + 1}] {item.title}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </article>

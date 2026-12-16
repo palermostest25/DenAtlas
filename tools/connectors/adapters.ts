@@ -4,6 +4,19 @@ function list(value: unknown) {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").join(", ") : "";
 }
 
+function repoText(repo: Row) {
+  if (typeof repo.full_name !== "string" || !/^[\w-]+\/[\w.-]+$/.test(repo.full_name)) throw Error("Invalid repository");
+  return text(
+    `${repo.full_name} https://github.com/${repo.full_name}`,
+    repo.description,
+    list(repo.topics),
+    repo.language,
+    repo.license && row(repo.license).spdx_id,
+    repo.archived && "Archived",
+    repo.pushed_at,
+  );
+}
+
 export const github: Connector = {
   id: "github", name: "GitHub", sdk: 1, version: "1.0.0", resources: ["starred", "repos"],
   origin: "https://api.github.com", auth: "bearer", routes: [/^\/user\/(starred|repos)$/],
@@ -15,16 +28,43 @@ export const github: Connector = {
         const batch = rows(await host.get(`/user/${resource}`, query));
         for (const repo of batch) {
           if (repo.private !== false || repo.visibility === "internal") continue;
-          if (typeof repo.full_name !== "string" || !/^[\w-]+\/[\w.-]+$/.test(repo.full_name)) throw Error("Invalid repository");
-          yield { externalId: `${resource}:${id(repo.id)}`, text: text(`https://github.com/${repo.full_name}`,
-            repo.description, list(repo.topics), repo.language, repo.license && row(repo.license).spdx_id,
-            repo.archived && "Archived", repo.pushed_at) };
+          yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo) };
         }
         if (batch.length < 100) break;
       }
     }
   },
 };
+
+export function githubUser(username: string, authenticated = false): Connector {
+  const clean = username.trim();
+  if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/.test(clean)) throw Error("Invalid GitHub username");
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return {
+    id: "github",
+    name: "GitHub",
+    sdk: 1,
+    version: "1.1.0",
+    resources: ["starred", "repos"],
+    origin: "https://api.github.com",
+    auth: authenticated ? "bearer" : "none",
+    routes: [new RegExp(`^/users/${escaped}/(starred|repos)$`)],
+    async *sync(host) {
+      for (const resource of this.resources) {
+        for (let page = 1; ; page++) {
+          const query: Record<string, string> = { page: String(page), per_page: "100" };
+          if (resource === "repos") query.type = "owner";
+          const batch = rows(await host.get(`/users/${clean}/${resource}`, query));
+          for (const repo of batch) {
+            if (repo.private === true || repo.visibility === "internal") continue;
+            yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo) };
+          }
+          if (batch.length < 100) break;
+        }
+      }
+    },
+  };
+}
 
 export const todoist: Connector = {
   id: "todoist", name: "Todoist", sdk: 1, version: "1.0.0", resources: ["tasks"],
@@ -64,30 +104,118 @@ async function* pages(host: Host, path: string) {
   }
 }
 
-function containerText(container: Row) {
+const NON_WEB_PORTS = new Set([22, 25, 53, 67, 123, 465, 587, 3306, 5432, 6379, 6557, 19132, 27017, 33060, 51820]);
+const PREFERRED_WEB_PRIVATE = [443, 8443, 80, 8080, 3000, 8000, 5000, 3552, 3456, 3001, 8081, 8090, 9000];
+
+function safeOriginUrl(raw: unknown) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const u = new URL(raw.trim());
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
+}
+
+function serviceUrlFor(container: Row, agentOrigin: string | null) {
+  if (!agentOrigin) return null;
+  let host: string;
+  try {
+    host = new URL(agentOrigin).hostname;
+  } catch {
+    return null;
+  }
+  const tcpPorts = rows(container.ports ?? []).filter((p) => {
+    const pub = p.publicPort;
+    const priv = p.privatePort;
+    return (
+      typeof pub === "number" &&
+      Number.isInteger(pub) &&
+      pub > 0 &&
+      pub <= 65535 &&
+      (p.type === undefined || p.type === "tcp") &&
+      !NON_WEB_PORTS.has(pub) &&
+      !(typeof priv === "number" && NON_WEB_PORTS.has(priv))
+    );
+  });
+  if (!tcpPorts.length) return null;
+  tcpPorts.sort((a, b) => {
+    const ia = PREFERRED_WEB_PRIVATE.indexOf(Number(a.privatePort));
+    const ib = PREFERRED_WEB_PRIVATE.indexOf(Number(b.privatePort));
+    const ra = ia === -1 ? 999 : ia;
+    const rb = ib === -1 ? 999 : ib;
+    return ra - rb || Number(a.publicPort) - Number(b.publicPort);
+  });
+  const chosen = tcpPorts[0];
+  const pub = Number(chosen.publicPort);
+  const priv = Number(chosen.privatePort);
+  const https = priv === 443 || priv === 8443 || pub === 443 || pub === 8443;
+  const scheme = https ? "https" : "http";
+  const defaultPort = https ? 443 : 80;
+  return `${scheme}://${host}${pub === defaultPort ? "" : ":" + pub}`;
+}
+
+function safeLabel(value: unknown, max = 280) {
+  if (typeof value !== "string") return "";
+  const cleaned = value.trim().replace(/\s+/g, " ").slice(0, max);
+  if (/(?:password|api[_-]?key|token|secret|signature)\s*[:=]|\bBearer\s+/i.test(cleaned)) return "";
+  return cleaned;
+}
+
+function containerText(container: Row, agentOrigin: string | null) {
   const labels = row(container.labels ?? {});
-  const ports = rows(container.ports ?? []).map(({ publicPort, privatePort }) =>
-    [publicPort, privatePort].filter(Number.isInteger).join(":"));
+  const ports = rows(container.ports ?? [])
+    .map(({ publicPort, privatePort }) => [publicPort, privatePort].filter((n) => Number.isInteger(n) && Number(n) > 0).join(":"))
+    .filter(Boolean);
+  const uniquePorts = [...new Set(ports)];
   const image = typeof container.image === "string" && /^[\w./:-]+(?:@sha256:[a-f0-9]{64})?$/.test(container.image) && container.image;
   const source = labels["org.opencontainers.image.source"];
-  return text(list(container.names), image, container.state, ports.join(", "),
-    labels["com.docker.compose.project"], labels["com.docker.compose.service"],
-    typeof source === "string" && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(source) && source);
+  const safeSource = typeof source === "string" && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(source) ? source : "";
+  const serviceUrl = serviceUrlFor(container, agentOrigin);
+  const ociTitle = safeLabel(labels["org.opencontainers.image.title"], 120);
+  const ociDesc = safeLabel(labels["org.opencontainers.image.description"], 280);
+  const names = list(container.names);
+  const project = safeLabel(labels["com.docker.compose.project"], 80);
+  const service = safeLabel(labels["com.docker.compose.service"], 80);
+  const headline = [ociTitle || project || names, serviceUrl].filter(Boolean).join(" ");
+  return text(
+    headline || names,
+    ociDesc,
+    image && `Image: ${image}`,
+    container.state && `State: ${String(container.state)}`,
+    uniquePorts.length && `Ports: ${uniquePorts.join(", ")}`,
+    project && `Project: ${project}`,
+    service && `Service: ${service}`,
+    serviceUrl ? (safeSource && `Repo: ${safeSource.replace("https://github.com/", "")}`) : safeSource,
+  );
 }
 
 export const arcane: Connector = {
-  id: "arcane", name: "Arcane", sdk: 1, version: "1.0.0", resources: ["agents", "projects", "containers"],
+  id: "arcane", name: "Arcane", sdk: 1, version: "1.1.0", resources: ["agents", "projects", "containers"],
   origin: null, auth: "api-key", routes: [/^\/api\/app\/version$/, /^\/api\/agents(?:\/[\w-]+\/(projects|containers))?$/],
   async *sync(host) {
     const version = row(await host.get("/api/app/version")).currentVersion;
     for await (const agent of pages(host, "/api/agents")) {
       const key = id(agent.id);
-      yield { externalId: `agent:${key}`, text: text(agent.name, version, agent.status, agent.connected === false && "Disconnected") };
+      const agentUrl = safeOriginUrl(agent.apiUrl);
+      yield {
+        externalId: `agent:${key}`,
+        text: text(
+          [agent.name, agentUrl].filter(Boolean).join(" "),
+          agentUrl && "Docker container management dashboard (Arcane)",
+          version,
+          agent.status,
+          agent.connected === false && "Disconnected",
+        ),
+      };
       if (agent.connected === false) continue;
       for (const kind of ["projects", "containers"]) {
         for await (const entry of pages(host, `/api/agents/${key}/${kind}`)) {
-          const detail = kind === "projects" ? text(entry.name, entry.status, entry.gitOpsSyncMode) : containerText(entry);
-          yield { externalId: `${kind}:${key}:${id(entry.id)}`, text: text(agent.name, detail) };
+          const detail = kind === "projects"
+            ? text(entry.name, entry.status, entry.gitOpsSyncMode)
+            : containerText(entry, agentUrl);
+          yield { externalId: `${kind}:${key}:${id(entry.id)}`, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
         }
       }
     }

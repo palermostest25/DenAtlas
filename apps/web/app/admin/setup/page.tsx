@@ -27,6 +27,7 @@ import {
 const sources = [
   ["github", "GitHub", GitBranch],
   ["arcane", "Arcane", Server],
+  ["proxmox", "Proxmox VE", Server],
   ["todoist", "Todoist", ListChecks],
   ["truenas", "TrueNAS", HardDrive],
   ["gitlab", "GitLab", GitBranch],
@@ -40,7 +41,13 @@ const sources = [
 type Saved = Partial<
   Record<
     Provider,
-    { origin: string; detail: string; username?: string; lan?: boolean }
+    {
+      origin: string;
+      detail: string;
+      username?: string;
+      lan?: boolean;
+      anonymous?: boolean;
+    }
   >
 >;
 const endpoint = "/api/atlas/setup";
@@ -210,7 +217,16 @@ export default function Setup() {
       const result = await request({
         name,
         action,
-        value: fields ? { ...fields, lan: fields.lan === "on" } : undefined,
+        value: fields
+          ? {
+              ...fields,
+              lan: fields.lan === "on",
+              anonymous:
+                name === "github" && login && !String(fields.key ?? "").trim()
+                  ? true
+                  : undefined,
+            }
+          : undefined,
       });
       if (action === "import") {
         setMessage(t("atlas.import_result", { total: result.count }));
@@ -282,7 +298,10 @@ export default function Setup() {
                         setLogin(
                           saved
                             ? !!saved.username
-                            : name === "arcane" || name === "truenas",
+                            : name === "arcane" ||
+                                name === "truenas" ||
+                                name === "proxmox" ||
+                                name === "github",
                         );
                         setOpen(active ? null : name);
                         setMessage("");
@@ -330,22 +349,33 @@ export default function Setup() {
                                 placeholder={
                                   name === "gitlab"
                                     ? "https://gitlab.com"
-                                    : "https://server.example"
+                                    : name === "proxmox"
+                                      ? "https://192.168.1.3:8006"
+                                      : name === "arcane"
+                                        ? "http://192.168.1.10"
+                                        : "https://server.example"
                                 }
                               />
                             </label>
                           )}
-                        {name === "arcane" && (
+                        {(name === "arcane" || name === "proxmox") && (
                           <label className="flex gap-2">
                             <input
                               type="checkbox"
                               name="lan"
                               defaultChecked={saved?.lan}
                             />
-                            {t("atlas.lan")}
+                            {t(
+                              name === "proxmox"
+                                ? "atlas.proxmox_lan"
+                                : "atlas.lan",
+                            )}
                           </label>
                         )}
-                        {(name === "arcane" || name === "truenas") && (
+                        {(name === "arcane" ||
+                          name === "truenas" ||
+                          name === "proxmox" ||
+                          name === "github") && (
                           <>
                             <label className="grid gap-2">
                               {t("atlas.method")}
@@ -357,26 +387,49 @@ export default function Setup() {
                                 }
                               >
                                 <option value="login">
-                                  {t("atlas.password_mode")}
+                                  {t(
+                                    name === "github"
+                                      ? "atlas.github_public_mode"
+                                      : "atlas.password_mode",
+                                  )}
                                 </option>
                                 <option value="key">
-                                  {t("atlas.api_mode")}
+                                  {t(
+                                    name === "github"
+                                      ? "atlas.github_token_mode"
+                                      : "atlas.api_mode",
+                                  )}
                                 </option>
                               </select>
                             </label>
                             {login && (
                               <label className="grid gap-2">
-                                {t("atlas.username")}
+                                {t(
+                                  name === "github"
+                                    ? "atlas.github_username"
+                                    : "atlas.username",
+                                )}
                                 <Input
                                   autoComplete="username"
                                   name="username"
                                   defaultValue={saved?.username}
+                                  placeholder={
+                                    name === "proxmox"
+                                      ? "root@pam"
+                                      : name === "github"
+                                        ? "palermostest25"
+                                        : ""
+                                  }
                                   required
                                 />
                               </label>
                             )}
                             <p className="text-xs text-muted-foreground">
-                              {t("atlas.sources_hint")}
+                              {t(
+                                name === "proxmox"
+                                  ? "atlas.proxmox_hint"
+                                  : "atlas.sources_hint",
+                              )}
                             </p>
                           </>
                         )}
@@ -399,7 +452,7 @@ export default function Setup() {
                             />
                           </label>
                         )}
-                        {name !== "json" && (
+                        {name !== "json" && !(name === "github" && login) && (
                           <label className="grid gap-2">
                             {t(login ? "atlas.password" : "atlas.access_key")}
                             <Input
