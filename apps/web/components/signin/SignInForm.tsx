@@ -31,10 +31,12 @@ export default async function SignInForm({
           redirectUrl={redirectUrl}
         />
       )}
-      <Card className="w-full">
+      <Card className="w-full rounded-2xl shadow-sm">
         <CardHeader className="text-center">
           <CardTitle className="text-xl font-semibold">Welcome back</CardTitle>
-          <CardDescription>Sign in to your DenAtlas account</CardDescription>
+          <CardDescription>
+            Sign in to your personal AI knowledge base
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
           {serverConfig.demoMode && (

@@ -6,7 +6,12 @@ import { expect, it, vi } from "vitest";
 it("keeps scoped keys encrypted and requires a new key to change a destination", async () => {
   const dir = mkdtempSync(join(tmpdir(), "atlas-settings-"));
   vi.doMock("@karakeep/shared/config", () => ({
-    default: { dataDir: dir, signingSecret: () => "test only" },
+    default: {
+      dataDir: dir,
+      signingSecret: () => "test only",
+      publicUrl: "https://atlas.denby.dev",
+      auth: { trustedOrigins: ["*"] },
+    },
   }));
   try {
     const { save, settings, publicSettings } = await import("./atlasSetup");
@@ -97,6 +102,34 @@ it("keeps scoped keys encrypted and requires a new key to change a destination",
     save("owner", "truenas", null);
     save("owner", "network", null);
     save("owner", "assistant", null);
+    const { isAllowedOrigin } = await import("./atlasSetup");
+    expect(
+      isAllowedOrigin(
+        new Request("https://atlas.denby.dev/api/atlas", {
+          headers: {
+            origin: "https://atlas.denby.dev",
+            host: "atlas.denby.dev",
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedOrigin(
+        new Request("http://127.0.0.1:3000/api/atlas", {
+          headers: {
+            origin: "https://192.168.1.10:8443",
+            "x-forwarded-host": "192.168.1.10:8443",
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedOrigin(
+        new Request("https://atlas.denby.dev/api/atlas", {
+          headers: { origin: "https://evil.example", host: "atlas.denby.dev" },
+        }),
+      ),
+    ).toBe(false);
     expect(settings("owner")).toEqual({});
   } finally {
     vi.doUnmock("@karakeep/shared/config");

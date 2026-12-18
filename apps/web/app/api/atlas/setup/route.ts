@@ -9,6 +9,7 @@ import {
 } from "@/server/atlasModels";
 import {
   connection,
+  isAllowedOrigin,
   provider,
   publicSettings,
   resolveConnection,
@@ -40,10 +41,7 @@ async function setup(request: Request) {
     return reply({}, 403);
   try {
     if (request.method === "GET") return reply(publicSettings(user.id));
-    if (
-      getReadOnlyModeError(config) ||
-      request.headers.get("origin") !== new URL(config.publicUrl).origin
-    )
+    if (getReadOnlyModeError(config) || !isAllowedOrigin(request))
       return reply({}, 403);
     const size = Number(request.headers.get("content-length"));
     if (

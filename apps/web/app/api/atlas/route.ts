@@ -17,7 +17,11 @@ import {
   stopLibrarian,
 } from "@/server/atlasLibrarian";
 import { route, sensitive } from "@/server/atlasModels";
-import { routing, saveOrganizeInstructions } from "@/server/atlasSetup";
+import {
+  isAllowedOrigin,
+  routing,
+  saveOrganizeInstructions,
+} from "@/server/atlasSetup";
 import { ensureAutoSync, syncAllSources, syncStatus } from "@/server/atlasSync";
 import { z } from "zod";
 
@@ -294,10 +298,7 @@ async function handle(request: Request) {
     });
   }
 
-  if (
-    auth.type !== "apiKey" &&
-    request.headers.get("origin") !== new URL(serverConfig.publicUrl).origin
-  )
+  if (auth.type !== "apiKey" && !isAllowedOrigin(request))
     return reply({ error: "Invalid origin." }, 403);
   if (getReadOnlyModeError(serverConfig))
     return reply({ error: "Read-only mode." }, 403);

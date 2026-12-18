@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Karakeep",
-    short_name: "Karakeep",
+    name: "DenAtlas",
+    short_name: "DenAtlas",
     description:
-      "The Bookmark Everything app. Hoard links, notes, and images and they will get automatically tagged with AI.",
+      "Your personal AI-first knowledge base, bookmark library, and homelab service directory.",
     background_color: "#ffffff",
     theme_color: "#ffffff",
     start_url: "/",

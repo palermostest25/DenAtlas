@@ -11,6 +11,7 @@ services:
     environment:
       DATA_DIR: /data
       NEXTAUTH_URL: http://localhost:8080
+      AUTH_TRUSTED_ORIGINS: "*"
       DENATLAS_PERSONAL: "true"
       DISABLE_NEW_RELEASE_CHECK: "true"
       CRAWLER_HEADLESS_BROWSER: "false"

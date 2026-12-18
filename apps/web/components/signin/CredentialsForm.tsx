@@ -168,14 +168,16 @@ export default function CredentialsForm({
             Sign in
           </ActionButton>
 
-          <div className="text-center">
-            <Link
-              href="/forgot-password"
-              className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
-            >
-              Forgot your password?
-            </Link>
-          </div>
+          {!personal && (
+            <div className="text-center">
+              <Link
+                href="/forgot-password"
+                className="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              >
+                Forgot your password?
+              </Link>
+            </div>
+          )}
         </form>
       </Form>
 

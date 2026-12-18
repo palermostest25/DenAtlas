@@ -217,6 +217,25 @@ export function saveOrganizeInstructions(owner: string, instructions: string) {
   return true;
 }
 
+export function isAllowedOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  if (origin === new URL(serverConfig.publicUrl).origin) return true;
+  for (const trusted of serverConfig.auth.trustedOrigins) {
+    if (trusted === "*") {
+      const host =
+        request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ||
+        request.headers.get("host") ||
+        new URL(request.url).host;
+      if (host && (origin === `https://${host}` || origin === `http://${host}`))
+        return true;
+    } else if (origin === trusted) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function publicSettings(owner: string) {
   return Object.fromEntries(
     Object.entries(settings(owner)).map(

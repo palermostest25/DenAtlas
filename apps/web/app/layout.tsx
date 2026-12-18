@@ -21,10 +21,10 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Karakeep",
-  applicationName: "Karakeep",
+  title: "DenAtlas",
+  applicationName: "DenAtlas",
   description:
-    "The Bookmark Everything app. Hoard links, notes, and images and they will get automatically tagged with AI.",
+    "Your personal AI-first knowledge base, bookmark library, and homelab service directory.",
   icons: {
     // No media queries: crawlers (e.g. Google's favicon fetcher) skip icons
     // that are conditional on one. favicon.svg adapts to dark mode itself.
@@ -36,7 +36,7 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    title: "Karakeep",
+    title: "DenAtlas",
   },
   formatDetection: {
     telephone: false,
