@@ -15,6 +15,6 @@ process.stdout.write(secret);
 JS
   )
   export NEXTAUTH_SECRET
-  export AUTH_TRUSTED_ORIGINS="$NEXTAUTH_URL"
+  export AUTH_TRUSTED_ORIGINS="${AUTH_TRUSTED_ORIGINS:-*}"
 fi
 exec /init
