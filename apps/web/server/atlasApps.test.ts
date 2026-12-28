@@ -371,6 +371,17 @@ describe("apps connected over MCP", () => {
     expect((await call("search_atlas")).totalMatched).toBe(0);
   });
 
+  test("deletes every copy of an item", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const call = env.call.bind(null, tokens.access_token);
+    await call("add_to_atlas", { text: "Old title https://one.example/a" });
+    const { saved } = await call("add_to_atlas", {
+      text: "New title https://one.example/a",
+    });
+    await call("delete_atlas_item", { itemId: saved[0].itemId });
+    expect((await call("search_atlas")).totalMatched).toBe(0);
+  });
+
   test("a read-only grant can't write", async () => {
     const { tokens } = await env.connect(
       await env.signUp("a@example.com"),

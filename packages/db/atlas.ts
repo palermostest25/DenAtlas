@@ -1244,6 +1244,17 @@ export function history(db: Connection, owner: string, entity: string) {
     .all(owner, entity);
 }
 
+/** Every capture that holds a copy of this item. */
+export function entityReceipts(db: Connection, owner: string, entity: string) {
+  return (
+    db
+      .prepare(
+        "SELECT DISTINCT receipt FROM atlasEvidence WHERE owner=? AND entity=?",
+      )
+      .all(owner, entity) as { receipt: string }[]
+  ).map((row) => row.receipt);
+}
+
 /** Structure already given to another observation of the same URL or note. */
 export function structuredTwin(
   db: Connection,

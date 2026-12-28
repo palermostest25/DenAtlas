@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import {
   ATLAS_KINDS,
+  entityReceipts,
   getEvidenceById,
   receiptEntries,
 } from "@karakeep/db/atlas";
@@ -114,12 +115,10 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
     return item;
   }
 
-  function siblings(item: AtlasRecord) {
-    const saved = item.receiptId
-      ? receiptEntries(sqlite, owner, item.receiptId)
-      : null;
-    return (saved?.entries ?? [])
-      .filter((entry) => entry.evidenceId !== item.evidenceId)
+  function savedWith(item: AtlasRecord, receipts: string[]) {
+    return receipts
+      .flatMap((id) => receiptEntries(sqlite, owner, id)?.entries ?? [])
+      .filter((entry) => entry.entity !== item.id)
       .map((entry) => ({ itemId: entry.evidenceId, title: entry.title }));
   }
 
@@ -197,7 +196,10 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
     async (input) =>
       run(async () => {
         const item = findItem(input.itemId);
-        return { ...present(item, 32000), savedWith: siblings(item) };
+        return {
+          ...present(item, 32000),
+          savedWith: savedWith(item, item.receiptId ? [item.receiptId] : []),
+        };
       }),
   );
 
@@ -307,7 +309,7 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
     {
       title: "Delete a DenAtlas item",
       description:
-        "Permanently delete a saved item. Items saved together are deleted together: the call is refused and lists them until you confirm with the user and set deleteTogether.",
+        "Permanently delete a saved item and its earlier copies. Items saved together are deleted together: the call is refused and lists them until you confirm with the user and set deleteTogether.",
       inputSchema: z.object({
         itemId,
         deleteTogether: z.boolean().default(false),
@@ -318,7 +320,9 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
     async ({ itemId: id, deleteTogether }) =>
       run(async () => {
         const item = findItem(id);
-        const together = siblings(item);
+        // Syncs keep a copy of each version, and any one left would still be found.
+        const receipts = entityReceipts(sqlite, owner, item.id);
+        const together = savedWith(item, receipts);
         if (together.length && !deleteTogether)
           return {
             deleted: false,
@@ -326,7 +330,8 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
               "These were saved together and would be deleted too. Check with the user first.",
             savedWith: together,
           };
-        await atlas("DELETE", "", { receiptId: item.receiptId });
+        for (const receiptId of receipts)
+          await atlas("DELETE", "", { receiptId });
         return {
           deleted: true,
           title: item.title,
