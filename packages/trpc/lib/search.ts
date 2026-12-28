@@ -1,5 +1,7 @@
 import {
   and,
+  asc,
+  desc,
   eq,
   exists,
   gt,
@@ -26,11 +28,13 @@ import {
   bookmarks,
   bookmarksInLists,
   bookmarkTags,
+  bookmarkTexts,
   highlights,
   rssFeedImportsTable,
   rssFeedsTable,
   tagsOnBookmarks,
 } from "@karakeep/db/schema";
+import type { SearchOptions, SearchResponse } from "@karakeep/shared/search";
 import { Matcher } from "@karakeep/shared/types/search";
 import { toAbsoluteDate } from "@karakeep/shared/utils/relativeDateUtils";
 
@@ -308,4 +312,84 @@ export async function getBookmarkIdsFromMatcher(
     .from(bookmarks)
     .where(and(eq(bookmarks.userId, ctx.user.id), condition));
   return results.map((r) => r.id);
+}
+
+/**
+ * Finds the user's bookmarks containing every word, without a search server.
+ * It reads all of that user's bookmarks, so it suits a personal library.
+ */
+export async function searchDatabase(
+  { db }: AuthedContext,
+  { userId, query, filter = [], sort, limit = 20, offset = 0 }: SearchOptions,
+): Promise<SearchResponse> {
+  const start = Date.now();
+  const words = query.split(/\s+/).filter(Boolean).slice(0, 10);
+  const contains = (columns: Parameters<typeof ciLike>[0][], word: string) =>
+    or(
+      ...columns.map(
+        (column) =>
+          sql`${ciLike(column, `%${word.replace(/[\\%_]/g, "\\$&")}%`)} ESCAPE '\\'`,
+      ),
+    )!;
+  const titles = [bookmarks.title, bookmarkLinks.title, bookmarkLinks.url];
+  const inTitle = words.length
+    ? and(...words.map((word) => contains(titles, word)))!
+    : sql`1 = 1`;
+  const matches = and(
+    eq(bookmarks.userId, userId),
+    ...filter.map((f) =>
+      f.type === "eq"
+        ? eq(bookmarks.id, f.value)
+        : inArray(bookmarks.id, f.values),
+    ),
+    ...words.map((word) =>
+      or(
+        contains(
+          [
+            ...titles,
+            bookmarks.note,
+            bookmarks.summary,
+            bookmarkLinks.description,
+            bookmarkTexts.text,
+            bookmarkAssets.fileName,
+            bookmarkAssets.content,
+          ],
+          word,
+        ),
+        exists(
+          db
+            .select({ id: tagsOnBookmarks.tagId })
+            .from(tagsOnBookmarks)
+            .innerJoin(bookmarkTags, eq(bookmarkTags.id, tagsOnBookmarks.tagId))
+            .where(
+              and(
+                eq(tagsOnBookmarks.bookmarkId, bookmarks.id),
+                contains([bookmarkTags.name], word),
+              ),
+            ),
+        ),
+      ),
+    ),
+  );
+  const score = sql<number>`CASE WHEN ${inTitle} THEN 2 ELSE 1 END`;
+  const byDate = sort?.[0]?.order === "asc" ? asc : desc;
+  const rows = await db
+    .select({
+      id: bookmarks.id,
+      score,
+      total: sql<number>`count(*) OVER ()`,
+    })
+    .from(bookmarks)
+    .leftJoin(bookmarkLinks, eq(bookmarkLinks.id, bookmarks.id))
+    .leftJoin(bookmarkTexts, eq(bookmarkTexts.id, bookmarks.id))
+    .leftJoin(bookmarkAssets, eq(bookmarkAssets.id, bookmarks.id))
+    .where(matches)
+    .orderBy(desc(score), byDate(bookmarks.createdAt), asc(bookmarks.id))
+    .limit(limit)
+    .offset(offset);
+  return {
+    hits: rows.map(({ id, score }) => ({ id, score })),
+    totalHits: rows[0]?.total ?? 0,
+    processingTimeMs: Date.now() - start,
+  };
 }

@@ -39,7 +39,11 @@ import logger from "@karakeep/shared/logger";
 import { buildSummaryPrompt } from "@karakeep/shared/prompts.server";
 import { EnqueueOptions } from "@karakeep/shared/queueing";
 import { getRateLimitClient } from "@karakeep/shared/ratelimiting";
-import { FilterQuery, getSearchClient } from "@karakeep/shared/search";
+import {
+  FilterQuery,
+  getSearchClient,
+  SearchOptions,
+} from "@karakeep/shared/search";
 import { parseSearchQuery } from "@karakeep/shared/searchQueryParser";
 import { buildSummarizationInput } from "@karakeep/shared/summarization";
 import type {
@@ -76,7 +80,7 @@ import {
   router,
 } from "../index";
 import { RuleEngine } from "../lib/ruleEngine";
-import { getBookmarkIdsFromMatcher } from "../lib/search";
+import { getBookmarkIdsFromMatcher, searchDatabase } from "../lib/search";
 import { reciprocalRankFusion } from "../lib/searchRanking";
 import { Asset } from "../models/assets";
 import { BareBookmark, Bookmark } from "../models/bookmarks";
@@ -1048,20 +1052,15 @@ export const bookmarksAppRouter = router({
 
       const fullTextSearch = async (limit: number, searchOffset?: number) => {
         const client = await getSearchClient();
-        if (!client) {
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Search functionality is not configured",
-          });
-        }
-        return client.search({
+        const options: SearchOptions = {
           userId: ctx.user.id,
           query: parsedQuery.text,
           filter,
           sort: [{ field: "createdAt", order: createdAtSortOrder }],
           limit,
           ...(searchOffset !== undefined ? { offset: searchOffset } : {}),
-        });
+        };
+        return client ? client.search(options) : searchDatabase(ctx, options);
       };
 
       // Fetches one hit more than the page size to tell whether there's
