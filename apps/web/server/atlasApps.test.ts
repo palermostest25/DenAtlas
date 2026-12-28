@@ -47,6 +47,30 @@ const CLIENT_FILES: Record<string, unknown> = {
     token_endpoint_auth_signing_alg: "RS256",
     jwks_uri: "https://chatgpt.com/oauth/jwks.json",
   },
+  // As published on 2026-12-28.
+  "https://claude.ai/oauth/mcp-oauth-client-metadata": {
+    client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+    client_name: "Claude",
+    client_uri: "https://claude.ai",
+    redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+    grant_types: [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  },
+  "https://claude.ai/oauth/claude-code-client-metadata": {
+    client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+    client_name: "Claude Code",
+    client_uri: "https://claude.ai",
+    redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    application_type: "native",
+    token_endpoint_auth_method: "none",
+  },
   "https://chatgpt.com/oauth/jwks.json": {
     keys: [
       {
@@ -116,13 +140,14 @@ async function setup() {
     );
   }
 
-  async function register(redirect = REDIRECT) {
+  async function register(redirect = REDIRECT, extra = {}) {
     return post("/oauth2/register", {
       client_name: "ChatGPT",
       redirect_uris: [redirect],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
+      ...extra,
     });
   }
 
@@ -142,6 +167,7 @@ async function setup() {
       resource: RESOURCE,
       ...extra,
     });
+    if (!query.get("resource")) query.delete("resource");
     return auth.handler(
       new Request(`${BASE_URL}/api/auth/oauth2/authorize?${query}`, {
         headers: { Accept: "text/html", ...(cookie ? { Cookie: cookie } : {}) },
@@ -150,11 +176,13 @@ async function setup() {
   }
 
   function token(fields: Record<string, string>) {
+    const body = new URLSearchParams({ resource: RESOURCE, ...fields });
+    if (!body.get("resource")) body.delete("resource");
     return auth.handler(
       new Request(`${BASE_URL}/api/auth/oauth2/token`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ resource: RESOURCE, ...fields }),
+        body,
       }),
     );
   }
@@ -176,11 +204,22 @@ async function setup() {
   async function connect(
     cookie: string,
     scope?: string,
-    app?: { clientId: string; proof: () => Record<string, string> },
+    app?: {
+      clientId: string;
+      proof?: () => Record<string, string>;
+      redirect?: string;
+      resource?: string;
+    },
   ) {
+    const redirect = app?.redirect ?? REDIRECT;
+    const resource = app?.resource ?? RESOURCE;
     const clientId: string =
       app?.clientId ?? (await (await register()).json()).client_id;
-    const start = await authorize(clientId, cookie, scope ? { scope } : {});
+    const start = await authorize(clientId, cookie, {
+      redirect_uri: redirect,
+      resource,
+      ...(scope ? { scope } : {}),
+    });
     const consentUrl = new URL(start.headers.get("location")!, BASE_URL);
     expect(consentUrl.pathname).toBe("/connect");
     const consent = await post(
@@ -195,8 +234,9 @@ async function setup() {
       client_id: clientId,
       code: back.searchParams.get("code")!,
       code_verifier: VERIFIER,
-      redirect_uri: REDIRECT,
-      ...app?.proof(),
+      redirect_uri: redirect,
+      resource,
+      ...app?.proof?.(),
     });
     expect(response.status).toBe(200);
     return { clientId, back, tokens: await response.json() };
@@ -292,12 +332,24 @@ describe("apps connected over MCP", () => {
     expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
   });
 
-  test("only registers apps that return to ChatGPT", async () => {
+  test("only registers apps that return to an app we know", async () => {
     expect((await env.register()).ok).toBe(true);
     expect(
       (await env.register("https://chatgpt.com/connector/oauth/abc-1_2")).ok,
     ).toBe(true);
+    for (const host of ["claude.ai", "claude.com"])
+      expect(
+        (await env.register(`https://${host}/api/mcp/auth_callback`)).ok,
+      ).toBe(true);
     for (const uri of [
+      "https://claude.ai.evil.test/api/mcp/auth_callback",
+      "https://claude.ai/api/mcp/auth_callback?next=https://evil.test",
+      "https://claude.ai/share/anything",
+      "http://localhost/callback",
+      "http://127.0.0.1:3118/callback",
+      "https://oauth-redirect.googleusercontent.com/r/someone-elses-project",
+      "https://oauth-redirect.googleusercontent.com/r/user_bound_a/../evil",
+      "https://oauth-redirect-evil.googleusercontent.com/r/user_bound_a",
       "https://evil.test/connector_platform_oauth_redirect",
       "https://chatgpt.com.evil.test/connector_platform_oauth_redirect",
       "https://chatgpt.com/share/anything",
@@ -333,10 +385,78 @@ describe("apps connected over MCP", () => {
     ]);
   });
 
+  test("connects Claude and Claude Code by the documents they host", async () => {
+    const cookie = await env.signUp("a@example.com");
+    const claude = await env.connect(cookie, undefined, {
+      clientId: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+      redirect: "https://claude.ai/api/mcp/auth_callback",
+    });
+    // Claude Code picks a free port each time.
+    const code = await env.connect(cookie, undefined, {
+      clientId: "https://claude.ai/oauth/claude-code-client-metadata",
+      redirect: "http://localhost:3118/callback",
+    });
+    expect(code.back.origin).toBe("http://localhost:3118");
+    const { saved } = await env.call(
+      claude.tokens.access_token,
+      "add_to_atlas",
+      { text: "Sourdough https://bread.example/starter" },
+    );
+    expect(saved[0].source).toBe("Claude");
+    const [owner] = await env.db.select().from(users);
+    expect(
+      (await env.apps.connectedApps(owner.id)).map((app) => app.name).sort(),
+    ).toEqual(["Claude", "Claude Code"]);
+  });
+
+  test("connects Gemini, which registers with a secret and names no resource", async () => {
+    const hosts = ["", "-sandbox", "-test"].map(
+      (kind) => `https://oauth-redirect${kind}.googleusercontent.com`,
+    );
+    const redirects = ["r", "a"].flatMap((path) =>
+      hosts.map((host) => `${host}/${path}/user_bound_custom-mcp-1a2b`),
+    );
+    const registered = await env.register(redirects[0], {
+      client_name: "Not what it says",
+      redirect_uris: redirects,
+      token_endpoint_auth_method: "client_secret_post",
+    });
+    expect(registered.status).toBe(201);
+    const { client_id, client_secret } = await registered.json();
+    const { tokens } = await env.connect(
+      await env.signUp("a@example.com"),
+      undefined,
+      {
+        clientId: client_id,
+        redirect: redirects[0],
+        resource: "",
+        proof: () => ({ client_secret }),
+      },
+    );
+    const refreshed = await env.token({
+      grant_type: "refresh_token",
+      client_id,
+      client_secret,
+      refresh_token: tokens.refresh_token,
+      resource: "",
+    });
+    expect(refreshed.status).toBe(200);
+    const { access_token } = await refreshed.json();
+    expect((await env.rpc(access_token, "tools/list")).response.status).toBe(
+      200,
+    );
+    const [owner] = await env.db.select().from(users);
+    expect(await env.apps.connectedApps(owner.id)).toMatchObject([
+      { name: "Gemini" },
+    ]);
+  });
+
   test("never fetches a document from anywhere else", async () => {
     const cookie = await env.signUp("a@example.com");
     for (const url of [
       "https://evil.test/oauth/client.json",
+      "https://claude.ai/share/client.json",
+      "https://claude.ai.evil.test/oauth/mcp-oauth-client-metadata",
       "https://chatgpt.com.evil.test/oauth/client.json",
       "https://chatgpt.com/share/client.json",
       "https://chatgpt.com/oauth/client.json?x=1",
@@ -419,7 +539,9 @@ describe("apps connected over MCP", () => {
     const status = async () =>
       (await env.rpc(tokens.access_token, "tools/list")).response.status;
     expect(await status()).toBe(200);
-    await env.db.update(oauthAccessTokens).set({ resources: null });
+    await env.db
+      .update(oauthAccessTokens)
+      .set({ resources: JSON.stringify(["https://elsewhere.test"]) });
     expect(await status()).toBe(401);
     await env.db.update(oauthAccessTokens).set({
       resources: JSON.stringify([RESOURCE]),

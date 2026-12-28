@@ -4,6 +4,7 @@ import {
   importRequestId,
   visibleToAi,
 } from "@/server/atlasApi";
+import { registeredAppName } from "@/server/atlasApps";
 import { sensitive } from "@/server/atlasModels";
 import { routing } from "@/server/atlasSetup";
 import { todoistConnected } from "@/server/atlasTodoist";
@@ -318,7 +319,7 @@ export function createAtlasMcpServer(ctx: AuthedContext, clientId: string) {
           ]),
           text,
           why: why || undefined,
-          source: "ChatGPT",
+          source: (await registeredAppName(clientId)) ?? "Connected app",
         });
         const entries =
           receiptEntries(sqlite, owner, saved.receiptId)?.entries ?? [];

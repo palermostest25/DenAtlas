@@ -5,7 +5,7 @@ import { getServerAuthSession, isFirstUser } from "@/server/auth";
 
 import { validateRedirectUrl } from "@karakeep/shared/utils/redirectUrl";
 
-// Connecting an app such as ChatGPT sends signed-out users here with the app's
+// Connecting an app such as Claude sends signed-out users here with the app's
 // request in the URL. Signing in resumes that request, minus the signature
 // that's only valid for this page and the demand to sign in.
 function resumeAppRequest(

@@ -86,7 +86,7 @@ const ALLOWED_PATHS = new Set([
   "/change-password",
   "/sign-in/social",
   "/callback/:id",
-  // Connecting ChatGPT and other assistants
+  // Connecting Claude, ChatGPT and other assistants
   "/oauth2/register",
   "/oauth2/authorize",
   "/oauth2/consent",
@@ -186,7 +186,9 @@ const zSignUpBody = z.object({
   password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
 });
 
-const zRegisterBody = z.object({ redirect_uris: z.array(z.string()).min(1) });
+const zRegisterBody = z.object({
+  redirect_uris: z.array(z.string()).min(1).max(10),
+});
 
 const zEmailBody = z.object({ email: z.string() });
 
@@ -385,10 +387,14 @@ function checkAllowed(path: string) {
 
 async function checkAppRegistration(body: unknown) {
   const parsed = zRegisterBody.safeParse(body);
-  if (!parsed.success || !parsed.data.redirect_uris.every(isAllowedAppRedirect))
+  const refused = parsed.data?.redirect_uris.find(
+    (uri) => !isAllowedAppRedirect(uri),
+  );
+  if (!parsed.success || refused !== undefined)
     throw new APIError("BAD_REQUEST", {
       error: "invalid_redirect_uri",
-      error_description: "Only ChatGPT can connect to this server.",
+      // Logged too, which is how to tell that an app changed its address.
+      error_description: `Only Claude, ChatGPT and Gemini can connect to this server${refused ? `, not ${refused.slice(0, 200)}` : ""}.`,
     });
   await pruneUnusedClients();
 }
@@ -476,7 +482,7 @@ export const oauthProviders = oauthConfig
   ? [{ id: CUSTOM_OAUTH_PROVIDER_ID, name: serverConfig.auth.oauth.name }]
   : [];
 
-// Lets ChatGPT sign in to the MCP server. Tokens are opaque and looked up on
+// Lets assistants sign in to the MCP server. Tokens are opaque and looked up on
 // every call, so disconnecting an app takes effect at once.
 const appProvider = oauthProvider({
   disableJwtPlugin: true,
@@ -701,7 +707,8 @@ export const auth = betterAuth({
   },
   plugins: [
     appProvider,
-    // ChatGPT prefers this to registering, and may refuse a server without it.
+    // ChatGPT and Claude prefer this to registering, and ChatGPT may refuse a
+    // server without it.
     cimd({
       fetchClientMetadataResource,
       metadataProfile: "mcp-2026-07-28",
@@ -728,7 +735,10 @@ export async function verifyAppToken(token: string) {
     throw error;
   }
   const audience = [payload.aud ?? []].flat();
-  if (!payload.sub || !audience.includes(MCP_RESOURCE)) return null;
+  // Gemini doesn't say what its token is for. The MCP server is all these
+  // tokens can open, so only one meant for something else is refused.
+  if (!payload.sub || (audience.length && !audience.includes(MCP_RESOURCE)))
+    return null;
   return {
     userId: payload.sub,
     clientId: String(payload.client_id),

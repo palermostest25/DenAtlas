@@ -4,10 +4,56 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CopyBtnV2 } from "@/components/ui/copy-button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "@/lib/i18n/client";
 import type { ConnectedApp } from "@/server/atlasApps";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, MessageCircle } from "lucide-react";
+
+const GUIDES = [
+  {
+    id: "claude",
+    name: "Claude",
+    note: "atlas.apps_claude_note",
+    steps: [
+      "atlas.apps_claude_open",
+      "atlas.apps_claude_connect",
+      "atlas.apps_claude_use",
+    ],
+    button: "atlas.apps_claude_button",
+    href: (server: string) =>
+      `https://claude.ai/customize/connectors?${new URLSearchParams({
+        modal: "add-custom-connector",
+        connectorName: "DenAtlas",
+        connectorUrl: server,
+      })}`,
+  },
+  {
+    id: "chatgpt",
+    name: "ChatGPT",
+    note: "atlas.apps_chatgpt_note",
+    steps: [
+      "atlas.apps_chatgpt_open",
+      "atlas.apps_chatgpt_details",
+      "atlas.apps_chatgpt_connect",
+      "atlas.apps_chatgpt_use",
+    ],
+    button: "atlas.apps_chatgpt_button",
+    href: () => "https://chatgpt.com/plugins",
+  },
+  {
+    id: "gemini",
+    name: "Gemini",
+    note: "atlas.apps_gemini_note",
+    steps: [
+      "atlas.apps_gemini_open",
+      "atlas.apps_gemini_connect",
+      "atlas.apps_gemini_use",
+    ],
+    button: "atlas.apps_gemini_button",
+    href: () => "https://gemini.google.com/",
+  },
+] as const;
 
 interface Apps {
   url: string;
@@ -78,22 +124,33 @@ export default function ConnectedApps() {
             </div>
           </div>
         )}
-        <ol className="list-decimal space-y-1.5 ps-5 text-muted-foreground">
-          <li>{t("atlas.apps_step_open")}</li>
-          <li>{t("atlas.apps_step_details")}</li>
-          <li>{t("atlas.apps_step_connect")}</li>
-          <li>{t("atlas.apps_step_use")}</li>
-        </ol>
-        <Button asChild variant="outline" size="sm">
-          <a
-            href="https://chatgpt.com/plugins"
-            target="_blank"
-            rel="noreferrer"
-          >
-            {t("atlas.apps_open_chatgpt")}
-            <ArrowUpRight className="size-4" />
-          </a>
-        </Button>
+        {data && (
+          <Tabs defaultValue="claude">
+            <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto">
+              {GUIDES.map(({ id, name }) => (
+                <TabsTrigger key={id} value={id}>
+                  {name}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {GUIDES.map(({ id, note, steps, button, href }) => (
+              <TabsContent key={id} value={id} className="mt-3 space-y-3">
+                <p>{t(note)}</p>
+                <ol className="list-decimal space-y-1.5 ps-5 text-muted-foreground">
+                  {steps.map((step) => (
+                    <li key={step}>{t(step)}</li>
+                  ))}
+                </ol>
+                <Button asChild variant="outline" size="sm">
+                  <a href={href(data.url)} target="_blank" rel="noreferrer">
+                    {t(button)}
+                    <ArrowUpRight className="size-4" />
+                  </a>
+                </Button>
+              </TabsContent>
+            ))}
+          </Tabs>
+        )}
         {data && data.apps.length > 0 && (
           <ul className="divide-y border-t">
             {data.apps.map((app) => (

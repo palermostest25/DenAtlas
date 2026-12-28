@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import ConnectApp from "@/components/connect/ConnectApp";
 import KarakeepLogo from "@/components/KarakeepIcon";
+import { appName } from "@/server/atlasApps";
 import { getServerAuthSession } from "@/server/auth";
 import { eq } from "drizzle-orm";
 
@@ -21,11 +22,14 @@ export default async function ConnectPage({
   const [client] =
     typeof params.client_id === "string"
       ? await db
-          .select({ name: oauthClients.name })
+          .select({ id: oauthClients.id })
           .from(oauthClients)
           .where(eq(oauthClients.clientId, params.client_id))
       : [];
-  if (!client || typeof params.redirect_uri !== "string") {
+  const redirectUri =
+    typeof params.redirect_uri === "string" ? params.redirect_uri : "";
+  const app = appName(redirectUri);
+  if (!client || !app) {
     redirect("/");
   }
 
@@ -36,9 +40,9 @@ export default async function ConnectPage({
           <KarakeepLogo height={72} />
         </div>
         <ConnectApp
-          app={client.name ?? "ChatGPT"}
+          app={app}
           email={session.user.email}
-          host={new URL(params.redirect_uri).host}
+          host={new URL(redirectUri).host}
           canWrite={
             typeof params.scope === "string" &&
             params.scope.split(" ").includes("atlas:readwrite")
