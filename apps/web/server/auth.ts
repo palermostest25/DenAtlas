@@ -2,12 +2,15 @@ import { cache } from "react";
 import { TURNSTILE_TOKEN_HEADER } from "@/lib/auth/constants";
 import {
   isAllowedAppRedirect,
+  isAllowedClientDocument,
   MCP_RESOURCE,
   MCP_SCOPES,
   pruneExpiredTokens,
   pruneUnusedClients,
 } from "@/server/atlasApps";
 import { getClientIp } from "@/server/clientIp";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import {
   getOAuthProviderApi,
   oauthProvider,
@@ -698,6 +701,13 @@ export const auth = betterAuth({
   },
   plugins: [
     appProvider,
+    // ChatGPT prefers this to registering, and may refuse a server without it.
+    cimd({
+      fetchClientMetadataResource,
+      metadataProfile: "mcp-2026-07-28",
+      isMetadataDocumentUrlAllowed: isAllowedClientDocument,
+      metadataStaleIfError: "24h",
+    }),
     ...(oauthConfig ? [genericOAuth({ config: [oauthConfig] })] : []),
   ],
 });

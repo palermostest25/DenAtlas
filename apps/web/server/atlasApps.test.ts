@@ -1,4 +1,9 @@
-import { createHash } from "node:crypto";
+import {
+  createHash,
+  createSign,
+  generateKeyPairSync,
+  randomUUID,
+} from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -18,6 +23,66 @@ const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
 const VERIFIER = "a-long-enough-code-verifier-for-pkce-0123456789";
 const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
 
+// What ChatGPT publishes at https://chatgpt.com/oauth/client.json, with a key
+// that this test can sign with.
+const CLIENT_DOCUMENT = "https://chatgpt.com/oauth/client.json";
+const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+  modulusLength: 2048,
+});
+const CLIENT_FILES: Record<string, unknown> = {
+  [CLIENT_DOCUMENT]: {
+    client_id: CLIENT_DOCUMENT,
+    client_uri: "https://chatgpt.com/",
+    client_ip_ranges_uri: "https://openai.com/chatgpt-connectors-oauth.json",
+    redirect_uris: [REDIRECT],
+    client_name: "ChatGPT",
+    token_endpoint_auth_method: "private_key_jwt",
+    token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+    grant_types: [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:jwt-bearer",
+    ],
+    response_types: ["code"],
+    token_endpoint_auth_signing_alg: "RS256",
+    jwks_uri: "https://chatgpt.com/oauth/jwks.json",
+  },
+  "https://chatgpt.com/oauth/jwks.json": {
+    keys: [
+      {
+        ...publicKey.export({ format: "jwk" }),
+        kid: "test",
+        use: "sig",
+        alg: "RS256",
+      },
+    ],
+  },
+};
+
+function signedProof(key = privateKey) {
+  const now = Math.floor(Date.now() / 1000);
+  const encode = (value: unknown) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const content = `${encode({ alg: "RS256", kid: "test", typ: "JWT" })}.${encode(
+    {
+      iss: CLIENT_DOCUMENT,
+      sub: CLIENT_DOCUMENT,
+      aud: `${BASE_URL}/api/auth/oauth2/token`,
+      jti: randomUUID(),
+      iat: now,
+      exp: now + 60,
+    },
+  )}`;
+  const signature = createSign("RSA-SHA256")
+    .update(content)
+    .sign(key, "base64url");
+  return {
+    client_assertion_type:
+      "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+    client_assertion: `${content}.${signature}`,
+  };
+}
+
 async function setup() {
   vi.resetModules();
   vi.stubEnv("DATA_DIR", path.join(os.tmpdir(), "denatlas-apps-test"));
@@ -26,6 +91,12 @@ async function setup() {
   const db = getInMemoryDB(true);
   vi.doMock("@karakeep/db", () => ({ db }));
   vi.doMock("@karakeep/trpc/email", () => ({}));
+  const fetchDocument = vi.fn(async (url: string | URL | Request) =>
+    Response.json(CLIENT_FILES[String(url)] ?? {}),
+  );
+  vi.doMock("@better-auth/cimd/node", () => ({
+    fetchClientMetadataResource: fetchDocument,
+  }));
 
   const { auth } = await import("./auth");
   const mcp = await import("@/app/api/mcp/route");
@@ -102,8 +173,13 @@ async function setup() {
   }
 
   /** Runs the whole flow the way ChatGPT and the owner's browser do. */
-  async function connect(cookie: string, scope?: string) {
-    const { client_id: clientId } = await (await register()).json();
+  async function connect(
+    cookie: string,
+    scope?: string,
+    app?: { clientId: string; proof: () => Record<string, string> },
+  ) {
+    const clientId: string =
+      app?.clientId ?? (await (await register()).json()).client_id;
     const start = await authorize(clientId, cookie, scope ? { scope } : {});
     const consentUrl = new URL(start.headers.get("location")!, BASE_URL);
     expect(consentUrl.pathname).toBe("/connect");
@@ -120,6 +196,7 @@ async function setup() {
       code: back.searchParams.get("code")!,
       code_verifier: VERIFIER,
       redirect_uri: REDIRECT,
+      ...app?.proof(),
     });
     expect(response.status).toBe(200);
     return { clientId, back, tokens: await response.json() };
@@ -152,7 +229,18 @@ async function setup() {
     return body.result.isError ? { error: text } : JSON.parse(text);
   }
 
-  return { db, apps, register, authorize, token, signUp, connect, rpc, call };
+  return {
+    db,
+    fetchDocument,
+    apps,
+    register,
+    authorize,
+    token,
+    signUp,
+    connect,
+    rpc,
+    call,
+  };
 }
 
 let env: Awaited<ReturnType<typeof setup>>;
@@ -199,6 +287,7 @@ describe("apps connected over MCP", () => {
       registration_endpoint: `${BASE_URL}/api/auth/oauth2/register`,
       code_challenge_methods_supported: ["S256"],
       authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: true,
     });
     expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
   });
@@ -216,6 +305,69 @@ describe("apps connected over MCP", () => {
       "http://chatgpt.com/connector_platform_oauth_redirect",
     ])
       expect((await env.register(uri)).status).toBe(400);
+  });
+
+  test("connects ChatGPT by the document it hosts", async () => {
+    const cookie = await env.signUp("a@example.com");
+    const { clientId, tokens } = await env.connect(cookie, undefined, {
+      clientId: CLIENT_DOCUMENT,
+      proof: signedProof,
+    });
+    expect((await env.rpc(tokens.access_token, "tools/list")).response.ok).toBe(
+      true,
+    );
+    const refresh = (proof: Record<string, string>) =>
+      env.token({
+        grant_type: "refresh_token",
+        client_id: clientId,
+        refresh_token: tokens.refresh_token,
+        ...proof,
+      });
+    const stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    expect((await refresh({})).ok).toBe(false);
+    expect((await refresh(signedProof(stranger.privateKey))).ok).toBe(false);
+    expect((await refresh(signedProof())).status).toBe(200);
+    const [owner] = await env.db.select().from(users);
+    expect(await env.apps.connectedApps(owner.id)).toMatchObject([
+      { clientId: CLIENT_DOCUMENT, name: "ChatGPT" },
+    ]);
+  });
+
+  test("never fetches a document from anywhere else", async () => {
+    const cookie = await env.signUp("a@example.com");
+    for (const url of [
+      "https://evil.test/oauth/client.json",
+      "https://chatgpt.com.evil.test/oauth/client.json",
+      "https://chatgpt.com/share/client.json",
+      "https://chatgpt.com/oauth/client.json?x=1",
+    ]) {
+      const response = await env.authorize(url, cookie);
+      expect(response.headers.get("location") ?? "").not.toContain("/connect");
+    }
+    expect(env.fetchDocument).not.toHaveBeenCalled();
+  });
+
+  test("logs refusals without anything secret", async () => {
+    const { default: logger } = await import("@karakeep/shared/logger");
+    const log = vi.spyOn(logger, "info");
+    const { POST } = await import("@/app/api/auth/[...all]/route");
+    await POST(
+      new Request(`${BASE_URL}/api/auth/oauth2/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: "unknown",
+          refresh_token: "a-secret-token",
+        }),
+      }),
+    );
+    await env.rpc("another-secret", "tools/list");
+    const lines = log.mock.calls.map(([line]) => String(line));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("POST /api/auth/oauth2/token 4");
+    expect(lines[1]).toContain('POST /api/mcp 401 {"error":"invalid_token"');
+    expect(lines.join()).not.toContain("secret");
   });
 
   test("keeps a bounded number of unapproved registrations", async () => {

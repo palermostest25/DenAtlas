@@ -41,6 +41,15 @@ export function isAllowedAppRedirect(uri: unknown) {
   }
 }
 
+// ChatGPT can also identify itself with a document it hosts, instead of
+// registering. Only its own documents are ever fetched.
+const CLIENT_DOCUMENT =
+  /^https:\/\/chatgpt\.com\/oauth\/([\w-]+\/)?client\.json$/;
+
+export function isAllowedClientDocument(url: string) {
+  return CLIENT_DOCUMENT.test(url);
+}
+
 const MAX_UNUSED_CLIENTS = 50;
 
 /** Registration is open, so keep only the latest clients nobody approved. */

@@ -1,3 +1,4 @@
+import { logAppRequest } from "@/server/atlasAppLog";
 import { MCP_RESOURCE_METADATA, MCP_SCOPES } from "@/server/atlasApps";
 import { serveAtlasMcp } from "@/server/atlasMcp";
 import { verifyAppToken } from "@/server/auth";
@@ -21,7 +22,7 @@ function refuse(status: 401 | 403, error: string, description: string) {
   );
 }
 
-async function handle(request: Request) {
+async function serve(request: Request) {
   const token = /^Bearer (\S+)$/i.exec(
     request.headers.get("authorization") ?? "",
   )?.[1];
@@ -52,6 +53,10 @@ async function handle(request: Request) {
     },
     app.clientId,
   );
+}
+
+function handle(request: Request) {
+  return logAppRequest(request, serve);
 }
 
 export { handle as GET, handle as POST, handle as DELETE };
