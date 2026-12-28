@@ -8,7 +8,7 @@
 - [x] Seeded development server in Chromium. Verified login, capture, undo, keyboard search focus, persistent assistant question, reopen and clear. [Client matrix](clients.md). [Server CI](https://github.com/palermostest25/DenAtlas/actions/runs/49423077029).
 - [ ] Cross-browser, physical tablet, device, accessibility and native signing gates.
 - [ ] Live connector, model, Arcane installation and disaster recovery qualification.
-- [ ] Stable release. Do not use this development version for irreplaceable data.
+- [x] Stable release from v1.0.0. Keep a backup off the host.
 
 ## What is not qualified
 

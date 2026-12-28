@@ -2,6 +2,10 @@ name: DenAtlas candidate images
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: Release version, such as 1.0.0. Also tags the tested image with it and latest
+        type: string
+        required: false
       smoke_digest:
         description: Existing candidate sha256 digest to smoke-test without rebuilding
         type: string
@@ -39,7 +43,8 @@ jobs:
       - uses: docker/bake-action@v6.9.0
         env:
           ARCH: ${{ matrix.arch }}
-          SERVER_VERSION: ${{ github.sha }}
+          REVISION: ${{ github.sha }}
+          SERVER_VERSION: ${{ inputs.version || github.sha }}
         with:
           source: .
           files: docker/docker-bake.hcl
@@ -62,6 +67,7 @@ jobs:
           password: ${{ github.token }}
       - env:
           EXISTING_DIGEST: ${{ inputs.smoke_digest }}
+          VERSION: ${{ inputs.version }}
         run: |
           digest="$EXISTING_DIGEST"
           if [[ -z "$digest" ]]; then
@@ -82,6 +88,9 @@ jobs:
           export DENATLAS_IMAGE="$IMAGE@$digest"
           docker compose up -d --wait
           node tools/smoke-compose.mjs
+          if [[ -n "$VERSION" ]]; then
+            docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$IMAGE@$digest"
+          fi
       - if: failure()
         working-directory: deploy
         run: |

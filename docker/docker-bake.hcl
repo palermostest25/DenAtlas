@@ -20,6 +20,10 @@ variable "SERVER_VERSION" {
   default = "nightly"
 }
 
+variable "REVISION" {
+  default = SERVER_VERSION
+}
+
 variable "CACHE_REPO" {
   default = "ghcr.io/karakeep-app/karakeep-build-cache"
 }
@@ -62,10 +66,11 @@ target "_common" {
 target "denatlas" {
   inherits = ["_common"]
   target = "aio"
-  tags = ["ghcr.io/palermostest25/denatlas:sha-${SERVER_VERSION}-${ARCH}"]
+  tags = ["ghcr.io/palermostest25/denatlas:sha-${REVISION}-${ARCH}"]
   labels = {
     "org.opencontainers.image.source" = "https://github.com/palermostest25/DenAtlas"
-    "org.opencontainers.image.revision" = SERVER_VERSION
+    "org.opencontainers.image.revision" = REVISION
+    "org.opencontainers.image.version" = SERVER_VERSION
   }
 }
 
