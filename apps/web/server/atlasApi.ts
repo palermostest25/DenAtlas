@@ -244,6 +244,10 @@ async function planTodos(owner: string, plan: TodoPlan) {
   }
 }
 
+// How much an answer that lists or counts things can draw on, and its length.
+const LIST_SIZE = 100;
+const LIST_TOKENS = 2000;
+
 const VALID_STATUSES = new Set(["raw", "indexed", "edited", "local", "failed"]);
 
 function reply(body: unknown, status = 200) {
@@ -813,6 +817,28 @@ export async function handleAtlasRequest(
             })
           : { records: [], totalMatched: 0 };
 
+      // "What's on Proxmox?" needs everything there, not the best few matches.
+      const wantsAll = plan?.intent === "list" || plan?.intent === "count";
+      const group =
+        plan &&
+        wantsAll &&
+        plan.kinds.length + plan.tags.length + plan.sources.length > 0
+          ? queryDatabase(db.$client, user.id, {
+              ...baseFilters,
+              kinds: baseFilters.kinds.length ? baseFilters.kinds : plan.kinds,
+              tags: baseFilters.tags.length ? baseFilters.tags : plan.tags,
+              sources: baseFilters.sources.length
+                ? baseFilters.sources
+                : plan.sources,
+              limit: LIST_SIZE,
+            })
+          : null;
+      const everything =
+        group && group.totalMatched <= LIST_SIZE ? group.records : [];
+      const shown = everything.length
+        ? everything.length + prefs.citations
+        : prefs.citations * (wantsAll ? 4 : 1);
+
       const lists = [
         plannedResult.records,
         directResult.records,
@@ -820,6 +846,8 @@ export async function handleAtlasRequest(
       ];
       const maxLen = Math.max(...lists.map((l) => l.length), 0);
       const pool = new Map<string, AtlasRecord>();
+      for (const item of everything)
+        if (visibleToAi(item, prefs.scope)) pool.set(item.id, item);
       for (let i = 0; i < maxLen; i++) {
         for (const list of lists) {
           const item = list[i];
@@ -837,10 +865,7 @@ export async function handleAtlasRequest(
       const relatedTodos = related
         .map(({ todo }) => todoRecord(todo))
         .filter((item) => visibleToAi(item, prefs.scope));
-      const records = [
-        ...[...pool.values()].slice(0, prefs.citations),
-        ...relatedTodos,
-      ];
+      const records = [...[...pool.values()].slice(0, shown), ...relatedTodos];
       const citations = records.map((item) => toRichCitation(item, false));
       const dbMeta = {
         totalInDb: catalog.totalRecords,
@@ -853,9 +878,12 @@ export async function handleAtlasRequest(
         prefs.compactContext,
         dbMeta,
       );
+      const answerPrefs = wantsAll
+        ? { ...prefs, tokens: Math.max(prefs.tokens, LIST_TOKENS) }
+        : prefs;
       const answer = citations.length
         ? await route(targets, prefs, signal, (config, s) =>
-            summarize(question, citations, s, config, prefs, dbMeta),
+            summarize(question, citations, s, config, answerPrefs, dbMeta),
           )
         : null;
       return reply({

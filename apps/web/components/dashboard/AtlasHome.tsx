@@ -1005,6 +1005,8 @@ export default function AtlasHome({
             {!!evidence.length && (
               <div className="flex flex-wrap gap-2">
                 {evidence.map((item, i) => {
+                  if (smart?.answer && !smart.answer.includes(`[${i + 1}]`))
+                    return null;
                   const directUrl =
                     item.url && /^https?:\/\//i.test(item.url)
                       ? item.url

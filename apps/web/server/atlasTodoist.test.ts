@@ -203,7 +203,7 @@ async function setup() {
       origin: "https://model.example/v1",
       detail: "fixture",
       key: "model-key",
-      options: options.parse({ home: true }),
+      options: options.parse({ home: true, scope: env.scope }),
     });
     model.mockReset();
     model.mockReturnValueOnce(JSON.stringify(plan)).mockReturnValue(answer);
@@ -212,6 +212,7 @@ async function setup() {
 
   return {
     ctx,
+    scope: "personal" as "personal" | "all",
     owner: user.id,
     db,
     session,
@@ -410,6 +411,26 @@ describe("the Ask box", () => {
     });
     expect(reply.answer).toContain(CONNECT);
   });
+});
+
+test("lists everything in a group, however many answers usually show", async () => {
+  for (let i = 0; i < 40; i++)
+    capture(env.db.$client, env.owner, {
+      requestId: crypto.randomUUID(),
+      source: "proxmox:primary",
+      text: `Machine ${i} https://example.org/${i}`,
+    });
+  const count = async (intent: string) => {
+    const reply = await env.ask("what is on proxmox?", {
+      terms: ["machine"],
+      sources: ["proxmox:primary"],
+      intent,
+    });
+    return reply.records.length;
+  };
+  env.scope = "all";
+  expect(await count("list")).toBe(40);
+  expect(await count("lookup")).toBe(5);
 });
 
 test("without Todoist, the planner never hears about to-dos", async () => {
