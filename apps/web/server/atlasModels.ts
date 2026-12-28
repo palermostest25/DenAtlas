@@ -208,6 +208,10 @@ export function best(ids: string[], pref: Options["preference"], host: string) {
   }
   return candidates[0];
 }
+// Some models think before they answer, and that counts towards the limit too.
+// Without room for it they can run out before writing a word.
+const THINKING_TOKENS = 1500;
+
 export async function complete(
   target: Target,
   system: string,
@@ -217,7 +221,7 @@ export async function complete(
 ) {
   const result = await request(target, "/chat/completions", signal, {
     model: target.model,
-    max_tokens: tokens,
+    max_tokens: tokens + THINKING_TOKENS,
     messages: [
       { role: "system", content: system },
       { role: "user", content: payload },

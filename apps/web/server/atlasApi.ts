@@ -244,9 +244,11 @@ async function planTodos(owner: string, plan: TodoPlan) {
   }
 }
 
-// How much an answer that lists or counts things can draw on, and its length.
+// How much an answer that lists or counts things can draw on, its length, and
+// the seconds it can take.
 const LIST_SIZE = 100;
 const LIST_TOKENS = 2000;
+const LIST_TIMEOUT = 45;
 
 const VALID_STATUSES = new Set(["raw", "indexed", "edited", "local", "failed"]);
 
@@ -879,10 +881,14 @@ export async function handleAtlasRequest(
         dbMeta,
       );
       const answerPrefs = wantsAll
-        ? { ...prefs, tokens: Math.max(prefs.tokens, LIST_TOKENS) }
+        ? {
+            ...prefs,
+            tokens: Math.max(prefs.tokens, LIST_TOKENS),
+            timeout: Math.max(prefs.timeout, LIST_TIMEOUT),
+          }
         : prefs;
       const answer = citations.length
-        ? await route(targets, prefs, signal, (config, s) =>
+        ? await route(targets, answerPrefs, signal, (config, s) =>
             summarize(question, citations, s, config, answerPrefs, dbMeta),
           )
         : null;
