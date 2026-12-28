@@ -178,7 +178,7 @@ it("merges tags the model reports as duplicates and ignores unknown ones", async
       const { receiptId } = save(db, `Item ${i} ${url}`);
       const entry = receiptEntries(db, "u1", receiptId)!.entries[0];
       saveStructure(db, "u1", entry.evidenceId, {
-        tags: i ? ["tools", "dev"] : ["tool"],
+        tags: i ? ["tooling", "dev"] : ["tool"],
       });
       return entry.evidenceId;
     });
@@ -187,7 +187,7 @@ it("merges tags the model reports as duplicates and ignores unknown ones", async
       vi
         .fn()
         .mockResolvedValueOnce(
-          reply({ merge: { tools: "tool", ghost: "tool" } }),
+          reply({ merge: { tooling: "tool", ghost: "tool" } }),
         ),
     );
     const changed = await tidy(
@@ -204,7 +204,7 @@ it("merges tags the model reports as duplicates and ignores unknown ones", async
         (r) => r.evidenceId,
       ),
     ).toEqual(expect.arrayContaining(ids));
-    expect(queryDatabase(db, "u1", { q: "tools" }).records).toHaveLength(0);
+    expect(queryDatabase(db, "u1", { q: "tooling" }).records).toHaveLength(0);
     expect(renameTags(db, "u1", { dev: "dev" })).toBe(0);
   } finally {
     db.close();

@@ -1097,7 +1097,7 @@ export function databaseCatalog(
 }
 
 const stop = new Set(
-  "what when where was the that thing i my to for it do a of and with me already have which is in on site website an are about can could did does you please show find get tell give recall remember search look up saved save bookmark bookmarks bookmarked links link tagged tags capture captures captured from were this those these there how who we our had has any some again".split(
+  "what when where was the that thing i my to for it do a of and with me already have which is in on site website an are about can could did does you please show find get tell give recall remember search look up saved save bookmark bookmarks bookmarked links link tagged tags capture captures captured from were this those these there how who we our had has any some again use used using".split(
     " ",
   ),
 );
@@ -1109,6 +1109,13 @@ const synonyms = [
   "dj rekordbox",
   "ai inference llm",
 ];
+
+/** Words match by their beginning, so without its ending a plural finds both. */
+function singular(term: string) {
+  if (term.length > 6 && term.endsWith("ies")) return term.slice(0, -3);
+  if (/..(x|ch|sh|ss)es$/.test(term)) return term.slice(0, -2);
+  return /...[^s]s$/.test(term) ? term.slice(0, -1) : term;
+}
 
 export function queryDatabase(
   db: Connection,
@@ -1139,7 +1146,7 @@ export function queryDatabase(
   const expanded = terms.map(
     (term) =>
       synonyms.find((group) => group.split(" ").includes(term))?.split(" ") ?? [
-        term,
+        singular(term),
       ],
   );
   const search = expanded

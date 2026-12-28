@@ -265,3 +265,17 @@ it("counts and sorts every item, not only the latest", async () => {
   ).toEqual(["298 repo", "299 repo"]);
   expect(query({ q: "repo" }).totalMatched).toBe(300);
 });
+
+it("finds one of something when asked for several", async () => {
+  await sync(GITHUB, {
+    "starred:1": "a/one https://github.com/a/one\nA password manager",
+    "starred:2": "b/two https://github.com/b/two\nPhoto library with a box",
+  });
+  for (const [query, title] of [
+    ["managers", "a/one"],
+    ["libraries", "b/two"],
+    ["boxes", "b/two"],
+    ["What do I use for photos?", "b/two"],
+  ])
+    expect(search(query)).toEqual([title]);
+});
