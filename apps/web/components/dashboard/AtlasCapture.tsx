@@ -284,7 +284,7 @@ export default function AtlasCapture({
                 aria-hidden
                 className="size-4 text-teal-700 dark:text-teal-400"
               />
-              <span className="flex-1 font-medium">
+              <span className="min-w-32 flex-1 font-medium">
                 {t("atlas.saved", { count: receipt.count })}
               </span>
               {receipt.aiStatus === "indexed" && receipt.aiModel && (
