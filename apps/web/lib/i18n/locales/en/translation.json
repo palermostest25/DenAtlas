@@ -6,7 +6,7 @@
     "apps_step_open": "On a computer, open ChatGPT’s plugins page, choose +, then Add custom MCP server.",
     "apps_step_details": "Name it DenAtlas, paste the server URL and choose OAuth. Tick the confirmation, then Create as a plugin.",
     "apps_step_connect": "Install it, sign in here and choose Allow.",
-    "apps_step_use": "In a chat, type @, pick DenAtlas and say what you want.",
+    "apps_step_use": "Start a new chat and just ask. ChatGPT looks in DenAtlas when it helps, or type @ to pick it yourself.",
     "apps_open_chatgpt": "Open ChatGPT plugins",
     "apps_connected": "Connected {{date}}",
     "apps_last_used": "Last active {{date}}",
