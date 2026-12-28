@@ -307,6 +307,7 @@ export async function readSource(
   const record = z.strictObject({
     source: z.literal(name + ":primary"),
     externalId: z.string().min(1).max(512),
+    was: z.string().min(1).max(512).optional(),
     text: z.string().min(1).max(32000),
   });
   return stdout

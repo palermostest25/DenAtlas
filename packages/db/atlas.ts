@@ -347,6 +347,194 @@ export function capture(
   }
 }
 
+interface SyncedCopy extends ReceiptEntry {
+  receipt: string;
+  record: (StructureInput & { status: AtlasStatus }) | null;
+}
+
+function syncedCopies(db: Connection, owner: string, receipt: string) {
+  const rows = db
+    .prepare(
+      `SELECT e.receipt,e.evidenceId,e.entity,e.title,e.url,e.body,rec.kind,
+        rec.title recordTitle,rec.summary,rec.tagsJson,rec.factsJson,
+        rec.keywords,rec.status,rec.aiModel
+       FROM atlasEvidence e
+       LEFT JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
+       WHERE e.owner=? AND e.receipt=? ORDER BY e.evidenceId`,
+    )
+    .all(owner, receipt) as (ReceiptEntry & {
+    receipt: string;
+    kind: string;
+    recordTitle: string;
+    summary: string;
+    tagsJson: string;
+    factsJson: string;
+    keywords: string;
+    status: AtlasStatus | null;
+    aiModel: string | null;
+  })[];
+  return rows.map((row): SyncedCopy => ({
+    receipt: row.receipt,
+    evidenceId: row.evidenceId,
+    entity: row.entity,
+    title: row.title,
+    url: row.url,
+    body: row.body,
+    record: row.status && {
+      kind: row.kind,
+      title: row.recordTitle,
+      summary: row.summary,
+      tags: JSON.parse(row.tagsJson) as string[],
+      facts: JSON.parse(row.factsJson) as Record<string, string>,
+      keywords: row.keywords,
+      status: row.status,
+      aiModel: row.aiModel,
+    },
+  }));
+}
+
+/**
+ * Saves the current state of an item from a connected service. Unlike
+ * capture(), a change updates the copy that's already there. Older copies of
+ * the item, and those under one of its former ids, are folded into it.
+ *
+ * The owner's edits and notes always survive. What the AI wrote stays too, but
+ * is queued for a refresh when the service says something new.
+ */
+export function syncCapture(
+  db: Connection,
+  owner: string,
+  input: Capture & { source: string; externalId: string },
+  formerIds: string[] = [],
+  now = new Date().toISOString(),
+): "added" | "updated" | "unchanged" {
+  const ids = [input.externalId, ...formerIds];
+  const copies = db
+    .prepare(
+      `SELECT id,externalId,raw,why,createdAt FROM atlasReceipts
+       WHERE owner=? AND source=? AND externalId IN (${ids.map(() => "?").join(",")})
+       ORDER BY createdAt DESC, rowid DESC`,
+    )
+    .all(owner, input.source, ...ids) as {
+    id: string;
+    externalId: string;
+    raw: string;
+    why: string | null;
+    createdAt: string;
+  }[];
+  if (!copies.length) {
+    capture(db, owner, input, now);
+    return "added";
+  }
+  const [kept, ...older] = copies;
+  if (
+    !older.length &&
+    kept.raw === input.text &&
+    kept.externalId === input.externalId
+  )
+    return "unchanged";
+
+  const { entries, tasks } = extract(owner, input);
+  const known = new Set(kept.raw.split("\n"));
+  const hasNews = input.text.split("\n").some((line) => !known.has(line));
+
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const previous = copies.map((copy) => syncedCopies(db, owner, copy.id));
+    for (const copy of older)
+      db.prepare("DELETE FROM atlasReceipts WHERE owner=? AND id=?").run(
+        owner,
+        copy.id,
+      );
+    db.prepare(
+      `UPDATE atlasReceipts SET requestId=?,raw=?,why=?,externalId=?,tasks=?,createdAt=?
+       WHERE owner=? AND id=?`,
+    ).run(
+      input.requestId,
+      input.text,
+      copies.find((copy) => copy.why)?.why ?? null,
+      input.externalId,
+      JSON.stringify(tasks),
+      copies[copies.length - 1].createdAt,
+      owner,
+      kept.id,
+    );
+
+    const current = previous[0];
+    const [primary] = entries.keys();
+    // An item keeps its record when its own address changes.
+    const moved =
+      current.length &&
+      !entries.has(current[0].entity) &&
+      !current.some((copy) => copy.entity === primary)
+        ? current[0]
+        : undefined;
+    for (const copy of current)
+      if (!entries.has(copy.entity) && copy !== moved)
+        db.prepare(
+          "DELETE FROM atlasEvidence WHERE evidenceId=? AND owner=?",
+        ).run(copy.evidenceId, owner);
+
+    for (const [entity, entry] of entries) {
+      const own =
+        current.find((copy) => copy.entity === entity) ??
+        (entity === primary ? moved : undefined);
+      const records = previous
+        .flatMap(
+          (copy) =>
+            copy.find((item) => item.entity === entity) ??
+            (entity === primary && copy.length ? copy[0] : []),
+        )
+        .flatMap((copy) => copy.record ?? []);
+      const record =
+        records.find((item) => item.status === "edited") ??
+        own?.record ??
+        records[0];
+      let evidenceId = own?.evidenceId;
+      if (evidenceId && record) {
+        db.prepare(
+          "UPDATE atlasEvidence SET entity=?,title=?,url=?,body=? WHERE evidenceId=? AND owner=?",
+        ).run(entity, entry.title, entry.url, entry.body, evidenceId, owner);
+      } else {
+        // Inserting is what puts an item without a record in the index.
+        if (evidenceId)
+          db.prepare(
+            "DELETE FROM atlasEvidence WHERE evidenceId=? AND owner=?",
+          ).run(evidenceId, owner);
+        evidenceId = Number(
+          db
+            .prepare(
+              "INSERT INTO atlasEvidence(owner,receipt,entity,title,url,body) VALUES (?,?,?,?,?,?)",
+            )
+            .run(owner, kept.id, entity, entry.title, entry.url, entry.body)
+            .lastInsertRowid,
+        );
+      }
+      if (record)
+        writeStructureTx(
+          db,
+          owner,
+          evidenceId,
+          entry.title,
+          !!entry.url,
+          {
+            ...record,
+            status:
+              hasNews && ["indexed", "failed"].includes(record.status)
+                ? "raw"
+                : record.status,
+          },
+          now,
+        );
+    }
+    db.exec("COMMIT");
+    return kept.raw === input.text ? "unchanged" : "updated";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export function receiptEntries(
   db: Connection,
   owner: string,
@@ -1003,6 +1191,20 @@ export function queryDatabase(
   }
 
   const scanCap = Math.max(160, offset + limit + 60);
+  const from = `FROM ${search ? "atlasIndex JOIN atlasEvidence evidence ON evidence.rowid=atlasIndex.rowid" : "atlasEvidence evidence"}
+       JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
+       LEFT JOIN atlasRecords rec ON rec.evidenceId=evidence.evidenceId AND rec.owner=evidence.owner
+       WHERE ${where.join(" AND ")}`;
+  const newest = "receipt.createdAt DESC, evidence.rowid DESC";
+  const order = search
+    ? `rank, ${newest}`
+    : {
+        relevance: newest,
+        newest,
+        oldest: "receipt.createdAt, evidence.rowid",
+        title: "title COLLATE NOCASE",
+        observations: `observations DESC, ${newest}`,
+      }[sort];
   const atlasRows = db
     .prepare(
       `SELECT evidence.entity id,evidence.evidenceId,
@@ -1017,11 +1219,8 @@ export function queryDatabase(
         coalesce(rec.keywords,'') keywords,
         coalesce(rec.status,'raw') status,
         rec.aiModel
-       FROM ${search ? "atlasIndex JOIN atlasEvidence evidence ON evidence.rowid=atlasIndex.rowid" : "atlasEvidence evidence"}
-       JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
-       LEFT JOIN atlasRecords rec ON rec.evidenceId=evidence.evidenceId AND rec.owner=evidence.owner
-       WHERE ${where.join(" AND ")}
-       ORDER BY ${search ? "rank," : ""} receipt.createdAt DESC, evidence.rowid DESC
+       ${from}
+       ORDER BY ${order}
        LIMIT ?`,
     )
     .all(...params, scanCap) as RawAtlasRow[];
@@ -1216,10 +1415,14 @@ export function queryDatabase(
     if (!unique.has(record.id)) unique.set(record.id, record);
   }
   const all = [...unique.values()];
-  return {
-    records: all.slice(offset, offset + limit),
-    totalMatched: all.length,
-  };
+  let totalMatched = all.length;
+  if (atlasRows.length === scanCap) {
+    const { items } = db
+      .prepare(`SELECT count(DISTINCT evidence.entity) items ${from}`)
+      .get(...params) as { items: number };
+    totalMatched += items - new Set(atlasRows.map((row) => row.id)).size;
+  }
+  return { records: all.slice(offset, offset + limit), totalMatched };
 }
 
 export function recall(

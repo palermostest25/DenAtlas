@@ -503,7 +503,8 @@ export async function* discover(
       const status = String(p.status ?? "").toLowerCase();
       const path = String(p.path ?? `/mnt/${name}`);
       const size = formatBytes(p.size);
-      const free = formatBytes(p.free);
+      // Two digits, so ordinary use of the pool isn't a change on every sync.
+      const free = formatBytes(Number(Number(p.free).toPrecision(2)));
       const text = [
         `TrueNAS pool ${name} (${status || "online"}) on ${host}`,
         `Mount: ${path}${size ? ` · Size: ${size}` : ""}${free ? ` · Free: ${free}` : ""}`,

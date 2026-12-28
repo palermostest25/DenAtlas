@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type Database from "better-sqlite3";
 
-import { capture, syncKarakeepBookmarks } from "@karakeep/db/atlas";
+import { syncCapture, syncKarakeepBookmarks } from "@karakeep/db/atlas";
 
 import { startLibrarian } from "./atlasLibrarian";
 import { isSlot } from "./atlasModels";
@@ -15,6 +16,7 @@ export interface SourceSyncResult {
   status: "ok" | "error";
   total: number;
   added: number;
+  updated: number;
 }
 
 export interface SyncState {
@@ -62,6 +64,91 @@ function connectorRequestId(source: string, externalId: string, text: string) {
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
+/** What stays the same when a container is replaced by a newer one. */
+function serviceKey(text: string) {
+  const lines = text.split("\n");
+  const labels = lines.filter((line) =>
+    /^(Project|Service|Arcane host): /.test(line),
+  );
+  if (!labels.some((line) => line.startsWith("Service: ")))
+    labels.push(lines[0].replace(/https?:\/\/\S+/g, "").trim());
+  return labels.join("\n");
+}
+
+/**
+ * Finds the copies left behind by containers that have since been replaced,
+ * from when each container was known by an id that changed on every update.
+ */
+function replacedIds(
+  db: Connection,
+  owner: string,
+  items: Awaited<ReturnType<typeof readSource>>,
+) {
+  const live = new Set(items.flatMap((item) => [item.externalId, item.was]));
+  const byService = new Map<string, string>();
+  const groups = new Set<string>();
+  for (const item of items) {
+    if (!item.was) continue;
+    const key = serviceKey(item.text);
+    if (!byService.has(key)) byService.set(key, item.externalId);
+    groups.add(item.was.slice(0, item.was.lastIndexOf(":")));
+  }
+  const replaced = new Map<string, string[]>();
+  for (const group of groups) {
+    const saved = db
+      .prepare(
+        `SELECT DISTINCT externalId,raw FROM atlasReceipts
+         WHERE owner=? AND externalId>? AND externalId<? AND source=?`,
+      )
+      .all(owner, `${group}:`, `${group};`, items[0].source) as {
+      externalId: string;
+      raw: string;
+    }[];
+    for (const { externalId, raw } of saved) {
+      const current = byService.get(serviceKey(raw));
+      if (live.has(externalId) || !current) continue;
+      const ids = replaced.get(current) ?? [];
+      if (!ids.includes(externalId))
+        replaced.set(current, [...ids, externalId]);
+    }
+  }
+  return replaced;
+}
+
+/** Saves what a service reports now, updating the items it reported before. */
+export async function saveItems(
+  db: Connection,
+  owner: string,
+  items: Awaited<ReturnType<typeof readSource>>,
+) {
+  const replaced = replacedIds(db, owner, items);
+  const counts = { total: items.length, added: 0, updated: 0 };
+  for (const { was, ...item } of items) {
+    try {
+      const result = syncCapture(
+        db,
+        owner,
+        {
+          ...item,
+          requestId: connectorRequestId(
+            item.source,
+            item.externalId,
+            item.text,
+          ),
+        },
+        [...(was ? [was] : []), ...(replaced.get(item.externalId) ?? [])],
+      );
+      if (result === "unchanged") continue;
+      counts[result]++;
+      // The database blocks, so let other requests in between changes.
+      await setImmediate();
+    } catch {
+      // Skip items that fail validation (e.g. embedded credentials) without failing the whole sync.
+    }
+  }
+  return counts;
+}
+
 export async function importSingleSource(
   db: Connection,
   owner: string,
@@ -72,25 +159,7 @@ export async function importSingleSource(
   if (!value || isSlot(name)) throw Error("Connection not found");
   const { prefs } = routing(owner);
   const items = await readSource(name, value, signal, prefs.probeWebUi);
-  let added = 0;
-  for (const item of items) {
-    const requestId = connectorRequestId(
-      item.source,
-      item.externalId,
-      item.text,
-    );
-    const exists = db
-      .prepare("SELECT 1 FROM atlasReceipts WHERE owner=? AND requestId=?")
-      .get(owner, requestId);
-    if (exists) continue;
-    try {
-      capture(db, owner, { ...item, requestId });
-      added++;
-    } catch {
-      // Skip items that fail validation (e.g. embedded credentials) without failing the whole sync.
-    }
-  }
-  return { total: items.length, added };
+  return saveItems(db, owner, items);
 }
 
 export async function syncAllSources(
@@ -104,7 +173,7 @@ export async function syncAllSources(
 
   entry.state.running = true;
   const results: SourceSyncResult[] = [];
-  let totalAdded = 0;
+  let totalChanged = 0;
 
   try {
     const bm = syncKarakeepBookmarks(db, owner);
@@ -114,8 +183,9 @@ export async function syncAllSources(
         status: "ok",
         total: bm.total,
         added: bm.added,
+        updated: 0,
       });
-      totalAdded += bm.added;
+      totalChanged += bm.added;
     }
 
     const saved = settings(owner);
@@ -130,12 +200,11 @@ export async function syncAllSources(
         results.push({
           name,
           status: "ok",
-          total: res.total,
-          added: res.added,
+          ...res,
         });
-        totalAdded += res.added;
+        totalChanged += res.added + res.updated;
       } catch {
-        results.push({ name, status: "error", total: 0, added: 0 });
+        results.push({ name, status: "error", total: 0, added: 0, updated: 0 });
       }
     }
 
@@ -146,7 +215,7 @@ export async function syncAllSources(
         ? new Date(Date.now() + prefs.syncHours * 3600_000).toISOString()
         : null;
 
-    if (totalAdded > 0 && prefs.ingest && targets.length) {
+    if (totalChanged > 0 && prefs.ingest && targets.length) {
       startLibrarian(db, owner, targets, prefs, "organize");
     }
   } finally {

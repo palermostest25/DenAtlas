@@ -5,7 +5,7 @@ function list(value: unknown) {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").join(", ") : "";
 }
 
-function repoText(repo: Row) {
+function repoText(repo: Row, own: boolean) {
   if (typeof repo.full_name !== "string" || !/^[\w-]+\/[\w.-]+$/.test(repo.full_name)) throw Error("Invalid repository");
   return text(
     `${repo.full_name} https://github.com/${repo.full_name}`,
@@ -14,7 +14,9 @@ function repoText(repo: Row) {
     repo.language,
     repo.license && row(repo.license).spdx_id,
     repo.archived && "Archived",
-    repo.pushed_at,
+    // Only the month, and only for the owner's repositories: busy starred ones
+    // would otherwise change on every sync.
+    own && typeof repo.pushed_at === "string" && `Last push: ${repo.pushed_at.slice(0, 7)}`,
   );
 }
 
@@ -29,7 +31,7 @@ export const github: Connector = {
         const batch = rows(await host.get(`/user/${resource}`, query));
         for (const repo of batch) {
           if (repo.private !== false || repo.visibility === "internal") continue;
-          yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo) };
+          yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos") };
         }
         if (batch.length < 100) break;
       }
@@ -58,7 +60,7 @@ export function githubUser(username: string, authenticated = false): Connector {
           const batch = rows(await host.get(`/users/${clean}/${resource}`, query));
           for (const repo of batch) {
             if (repo.private === true || repo.visibility === "internal") continue;
-            yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo) };
+            yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos") };
           }
           if (batch.length < 100) break;
         }
@@ -189,6 +191,11 @@ function candidateContainerPorts(container: Row): number[] {
   return [...new Set(tcpPorts.map((p) => Number(p.publicPort)))];
 }
 
+function containerName(container: Row) {
+  const [name] = Array.isArray(container.names) ? container.names : [];
+  return typeof name === "string" && /^\/?([\w.-]{1,200})$/.exec(name)?.[1];
+}
+
 function containerText(
   container: Row,
   agentOrigin: string | null,
@@ -198,7 +205,8 @@ function containerText(
   const ports = rows(container.ports ?? [])
     .map(({ publicPort, privatePort }) => [publicPort, privatePort].filter((n) => Number.isInteger(n) && Number(n) > 0).join(":"))
     .filter(Boolean);
-  const uniquePorts = [...new Set(ports)];
+  // Docker lists ports in a different order every time.
+  const uniquePorts = [...new Set(ports)].sort((a, b) => parseInt(a) - parseInt(b) || (a < b ? -1 : 1));
   const image = typeof container.image === "string" && /^[\w./:-]+(?:@sha256:[a-f0-9]{64})?$/.test(container.image) && container.image;
   const source = labels["org.opencontainers.image.source"];
   const safeSource = typeof source === "string" && /^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/.test(source) ? source : "";
@@ -266,7 +274,10 @@ export const arcane: Connector = {
           : containers.map(() => null);
       for (let i = 0; i < containers.length; i++) {
         const detail = containerText(containers[i], agentUrl, probes[i]);
-        yield { externalId: `containers:${key}:${id(containers[i].id)}`, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
+        // Updating a container gives it a new ID, while its name stays.
+        const name = containerName(containers[i]);
+        const was = `containers:${key}:${id(containers[i].id)}`;
+        yield { externalId: name ? `containers:${key}:${name}` : was, was, text: text(detail, `Arcane host: ${String(agent.name ?? "")}`) };
       }
     }
   },

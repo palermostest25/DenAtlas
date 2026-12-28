@@ -246,9 +246,7 @@ export async function organiseBatch(
     counts.processed++;
     if (!match) {
       saveStructure(db, owner, p.evidenceId, {
-        title: record.title,
-        kind: record.kind,
-        tags: record.tags,
+        ...record,
         status: "failed",
         aiModel: null,
       });

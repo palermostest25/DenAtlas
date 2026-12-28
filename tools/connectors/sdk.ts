@@ -3,7 +3,8 @@ import { isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type Row = Record<string, unknown>;
-export type Item = { text: string; externalId: string };
+/** `was` is an ID this item had before, when the service or connector changed it. */
+export type Item = { text: string; externalId: string; was?: string };
 export type Host = { get(path: string, query?: Record<string, string>): Promise<unknown> };
 export type Connector = {
   id: string; name: string; version: `${number}.${number}.${number}`; sdk: 1;
@@ -120,20 +121,20 @@ export async function* sync(module: Connector, config: Connection, request = fet
       }
     },
   };
-  for await (const { text, externalId } of module.sync(host)) {
+  for await (const { text, externalId, was } of module.sync(host)) {
     config.signal?.throwIfAborted();
-    if (!text.trim() || text.length > 65536 || !/^[\w:-]{1,512}$/.test(externalId)) throw Error("Invalid record");
-    if (secrets.some(secret => text.includes(secret) || externalId.includes(secret))) throw Error("Credential reflected");
+    if (!text.trim() || text.length > 65536 || ![externalId, was ?? externalId].every((key) => /^[\w:.-]{1,512}$/.test(key))) throw Error("Invalid record");
+    if (secrets.some(secret => [text, externalId, was ?? ""].some((value) => value.includes(secret)))) throw Error("Credential reflected");
     if (seen.has(externalId)) continue;
     if (seen.size >= 100000) throw Error("Record limit");
     seen.add(externalId);
-    yield { workspace, source, version: module.version, externalId, text, operation: "upsert" as const,
+    yield { workspace, source, version: module.version, externalId, was, text, operation: "upsert" as const,
       observedAt: new Date().toISOString(), provenance: origin, checkpoint: seen.size };
   }
 }
 
 export async function run(module: Connector, config: Connection) {
-  for await (const { text, source, externalId } of sync(module, config)) {
-    if (!process.stdout.write(JSON.stringify({ text, source, externalId }) + "\n")) await once(process.stdout, "drain");
+  for await (const { text, source, externalId, was } of sync(module, config)) {
+    if (!process.stdout.write(JSON.stringify({ text, source, externalId, was }) + "\n")) await once(process.stdout, "drain");
   }
 }

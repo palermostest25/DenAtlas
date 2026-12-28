@@ -152,3 +152,24 @@ test("GitHub public username sync works without a token and Arcane emits clickab
   assert.match(arcaneEvents[1].text, /http:\/\/192\.168\.1\.10:2071/);
   assert.match(arcaneEvents[1].text, /PDF manipulation/);
 });
+
+test("only real changes change an item's text", async () => {
+  const repo = { id: 1, full_name: "me/app", private: false, pushed_at: "2026-12-16T02:42:37Z" };
+  const [starred, own] = await collect(github, [[repo], [repo]]);
+  assert.equal(starred.text, "me/app https://github.com/me/app");
+  assert.match(own.text, /\nLast push: 2026-12$/);
+
+  const page = (...data: unknown[]) => ({ data, pagination: { hasNextPage: false } });
+  const container = async (id: string, ports: unknown[]) => (await collect(arcane, [
+    { currentVersion: "3" }, page({ id: 0, name: "Home", apiUrl: origin }), page(),
+    page({ id, names: ["/shop.db-1"], ports }),
+  ]))[1];
+  const port = (publicPort: number, privatePort: number) => ({ publicPort, privatePort });
+  const before = await container("aaa", [port(9000, 80), port(443, 443), { privatePort: 2019 }]);
+  const after = await container("bbb", [{ privatePort: 2019 }, port(9000, 80), port(443, 443)]);
+  assert.match(before.text, /Ports: 443:443, 2019, 9000:80/);
+  assert.equal(after.text, before.text);
+  assert.equal(before.externalId, "containers:0:shop.db-1");
+  assert.equal(after.externalId, before.externalId);
+  assert.equal(before.was, "containers:0:aaa");
+});
