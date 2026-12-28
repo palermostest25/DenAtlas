@@ -42,9 +42,9 @@ export function validateConfig(module: Connector, config: Connection) {
   const url = origin ? new URL(origin) : undefined;
   if (!origin || !url || url.origin !== origin) throw Error("Expected canonical origin");
   // URL canonicalization above excludes alternate IP encodings, paths and credentials.
-  const privateArcane = module.id === "arcane" && url.protocol === "http:" && isIPv4(url.hostname) &&
+  const privateHttp = (module.id === "arcane" || module.id === "homeassistant") && url.protocol === "http:" && isIPv4(url.hostname) &&
     /^(?:10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.)/.test(url.hostname);
-  if (!origin.startsWith("https://") && !privateArcane) throw Error("Expected HTTPS origin");
+  if (!origin.startsWith("https://") && !privateHttp) throw Error("Expected HTTPS origin");
   if (config.username && (module.id !== "arcane" || !config.username.trim())) throw Error("Invalid username");
   if (config.origin && origin !== config.origin) throw Error("Wrong origin");
   if (module.auth !== "none" && !config.token?.trim()) throw Error("Missing credential");

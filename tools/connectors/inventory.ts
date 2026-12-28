@@ -99,14 +99,30 @@ export const paperless: Connector = {
   },
 };
 
+// Sensors and the like number in the thousands and aren't worth finding again.
+const HOME_ASSISTANT_GROUPS = new Map([
+  ["automation", "automations"], ["script", "scripts"], ["scene", "scenes"], ["light", "lights"],
+  ["switch", "switches"], ["climate", "heating and cooling"], ["cover", "blinds and doors"], ["lock", "locks"],
+  ["camera", "cameras"], ["media_player", "TVs and speakers"], ["fan", "fans"], ["vacuum", "vacuums"],
+  ["alarm_control_panel", "alarms"],
+]);
+
 export const homeassistant: Connector = {
-  id: "homeassistant", name: "Home Assistant", sdk: 1, version: "1.0.0", resources: ["entities"],
+  id: "homeassistant", name: "Home Assistant", sdk: 1, version: "2.0.0", resources: ["entities"],
   origin: null, auth: "bearer", routes: [/^\/api\/states$/],
   async *sync(host) {
+    const groups = new Map<string, Set<string>>();
     for (const entity of rows(await host.get("/api/states"))) {
       const key = entity.entity_id;
       if (typeof key !== "string" || !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(key)) throw Error("Invalid entity ID");
-      yield { externalId: key.replace(".", ":"), text: text(key, row(entity.attributes).friendly_name) };
+      const domain = key.split(".")[0];
+      if (!HOME_ASSISTANT_GROUPS.has(domain)) continue;
+      const name = row(entity.attributes).friendly_name;
+      const names = groups.get(domain) ?? new Set();
+      groups.set(domain, names.add(typeof name === "string" && name.trim() ? name.trim().slice(0, 120) : key));
     }
+    for (const [domain, names] of groups)
+      yield { externalId: domain, text: text(`Home Assistant ${HOME_ASSISTANT_GROUPS.get(domain)}`,
+        ...[...names].sort().slice(0, 250).map((name) => `- ${name}`)) };
   },
 };

@@ -407,7 +407,8 @@ export default function Setup() {
                           )}
                         {(name === "arcane" ||
                           name === "proxmox" ||
-                          name === "truenas") && (
+                          name === "truenas" ||
+                          name === "homeassistant") && (
                           <label className="flex gap-2">
                             <input
                               type="checkbox"

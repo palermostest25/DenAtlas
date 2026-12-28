@@ -146,7 +146,10 @@ export function resolveConnection(
     const url = new URL(value.origin);
     const lanHttpAllowed =
       value.lan &&
-      (isSlot(name) || name === "arcane" || name === "truenas") &&
+      (isSlot(name) ||
+        name === "arcane" ||
+        name === "truenas" ||
+        name === "homeassistant") &&
       privateAddress(url);
     if (
       (url.protocol !== "https:" && !lanHttpAllowed) ||

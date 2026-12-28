@@ -25,7 +25,9 @@ const fixtures: [Connector, string, string[], unknown[], string, string][] = [
   [paperless, "Token", [1, 2].map(page => `/api/documents/?fields=id%2Ctitle&page=${page}`),
     [{ results: [{ id: 3, title: "Receipt", content: token }], next: "https://other.invalid/admin" }, { results: [], next: null }], "3", "Receipt"],
   [homeassistant, "Bearer", ["/api/states"],
-    [[{ entity_id: "light.hall", state: token, attributes: { friendly_name: "Hall", location: token } }]], "light:hall", "light.hall\nHall"],
+    [[{ entity_id: "light.hall", state: token, attributes: { friendly_name: "Hall", location: token } },
+      { entity_id: "light.attic", attributes: {} }, { entity_id: "sensor.power", attributes: { friendly_name: "Power" } }]],
+    "light", "Home Assistant lights\n- Hall\n- light.attic"],
 ];
 
 for (const [module, scheme, paths, responses, externalId, text] of fixtures) {
@@ -54,7 +56,7 @@ for (const [module, scheme, paths, responses, externalId, text] of fixtures) {
   test(`${module.id} enforces origin, token and exact path`, async () => {
     const config = { account: "demo", origin: module.origin ?? origin, token };
     assert.throws(() => validateConfig(module, { ...config, token: "" }), /credential/);
-    assert.throws(() => validateConfig(module, { ...config, origin: "http://192.168.1.1" }));
+    assert.throws(() => validateConfig(module, { ...config, origin: "http://192.0.2.1" }));
     assert.throws(() => validateConfig(module, { ...config, origin: module === raindrop ? origin : undefined }));
     const path = paths[0].split("?")[0];
     for (const other of [path + "/admin", "/admin", "//other.invalid" + path]) {
