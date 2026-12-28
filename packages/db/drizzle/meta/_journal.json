@@ -715,6 +715,13 @@
       "when": 1798427925311,
       "tag": "0101_oauth_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "6",
+      "when": 1798430133828,
+      "tag": "0102_atlas_receipt_external",
+      "breakpoints": true
     }
   ]
 }
