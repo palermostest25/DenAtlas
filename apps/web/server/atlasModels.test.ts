@@ -42,6 +42,10 @@ it("allows explicit private network opt-in only and never sends apparent credent
     ).toBeNull();
   }
   expect(sensitive("my api_key: test")).toBe(true);
+  // A line break in JSON must not hide the word after it
+  expect(sensitive(JSON.stringify({ text: "note\npassword: test" }))).toBe(
+    true,
+  );
 });
 it("filters catalogs, respects free mode and isolates cached credentials", async () => {
   const fetcher = vi.fn().mockImplementation(() =>

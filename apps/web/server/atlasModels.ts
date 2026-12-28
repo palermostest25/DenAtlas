@@ -82,8 +82,9 @@ export function modelConfig(saved?: Endpoint) {
   };
 }
 
+/** Also works on JSON, where a line break is an escaped "n" before the word. */
 export function sensitive(text: string) {
-  return /(?:\bBearer\s+|\b(?:password|api[_-]?key|token|key|secret|signature)\s*[:=]|PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|https?:\/\/[^/\s]+:[^/\s]+@)/i.test(
+  return /(?:(?:\b|\\[nrt])(?:Bearer\s+|(?:password|api[_-]?key|token|key|secret|signature)\s*[:=]|(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,})|PRIVATE KEY|https?:\/\/[^/\s]+:[^/\s]+@)/i.test(
     text,
   );
 }

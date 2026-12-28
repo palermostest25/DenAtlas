@@ -23,8 +23,9 @@ export type AtlasKind = (typeof ATLAS_KINDS)[number];
 export type AtlasStatus = "raw" | "indexed" | "edited" | "local" | "failed";
 
 const KIND_SET = new Set<string>(ATLAS_KINDS);
+// Also runs on JSON, where a line break is an escaped "n" right before the word.
 const CREDENTIAL_RE =
-  /(?:-----BEGIN [\w ]*PRIVATE KEY|\b(?:password|api[_-]?key|access_token|token|secret|signature)\s*[:=]|\bBearer\s+\S+|\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|https?:\/\/[^/\s]+:[^/\s]+@)/i;
+  /(?:-----BEGIN [\w ]*PRIVATE KEY|(?:\b|\\[nrt])(?:(?:password|api[_-]?key|access_token|token|secret|signature)\s*[:=]|Bearer\s+\S+|(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,})|https?:\/\/[^/\s]+:[^/\s]+@)/i;
 
 export interface Capture {
   requestId: string;
