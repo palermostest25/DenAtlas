@@ -5,7 +5,11 @@ import {
   planQuery,
   summarize,
 } from "@/server/atlasAssistant";
-import type { QueryPlan, RichCitation } from "@/server/atlasAssistant";
+import type {
+  QueryPlan,
+  RichCitation,
+  TodoPlan,
+} from "@/server/atlasAssistant";
 import {
   structureCapture,
   structureSingleEvidence,
@@ -23,6 +27,17 @@ import {
   saveOrganizeInstructions,
 } from "@/server/atlasSetup";
 import { ensureAutoSync, syncAllSources, syncStatus } from "@/server/atlasSync";
+import {
+  addTodo,
+  completeTodo,
+  editTodo,
+  findTodos,
+  searchTodos,
+  todoFields,
+  TodoistError,
+  todoistConnected,
+  todoRecord,
+} from "@/server/atlasTodoist";
 import { z } from "zod";
 
 import {
@@ -143,6 +158,92 @@ export function importRequestId(parts: string[]) {
   );
 }
 
+const todoPatch = todoFields
+  .omit({ project: true })
+  .partial()
+  .extend({
+    id: z.string().regex(/^[\w-]{1,64}$/),
+    done: z.boolean().optional(),
+  });
+
+/** Reads or changes the owner's Todoist list. */
+async function handleTodos(
+  owner: string,
+  method: string,
+  params: URLSearchParams,
+  body: unknown,
+) {
+  try {
+    if (method === "GET") {
+      const search = params.get("q")?.slice(0, 200);
+      const filter = params.get("filter")?.slice(0, 500);
+      const { todos, more } = search
+        ? {
+            todos: (await searchTodos(owner, search)).map(({ todo }) => todo),
+            more: false,
+          }
+        : await findTodos(owner, filter);
+      return reply({ todos: todos.map(todoRecord), more });
+    }
+    if (method === "POST") {
+      const todo = await addTodo(owner, todoFields.parse(body));
+      return reply({ todo: todoRecord(todo) }, 201);
+    }
+    if (method !== "PATCH") return reply({}, 405);
+    const { id, done, ...fields } = todoPatch.parse(body);
+    const todo = Object.values(fields).some((value) => value !== undefined)
+      ? todoRecord(await editTodo(owner, id, fields))
+      : undefined;
+    if (done !== undefined) await completeTodo(owner, id, done);
+    return reply({ todo, done });
+  } catch (error) {
+    if (error instanceof TodoistError)
+      return reply({ error: error.message }, 502);
+    if (error instanceof z.ZodError)
+      return reply({ error: "Invalid to-do." }, 400);
+    throw error;
+  }
+}
+
+/**
+ * Does what the owner told the Ask box to do with their to-do list. The plan
+ * comes from their own words only, never from saved content.
+ */
+async function changeTodos(owner: string, plan: TodoPlan, question: string) {
+  if (plan.action === "add") {
+    const todo = await addTodo(owner, {
+      title: plan.text || question,
+      due: plan.due,
+      project: plan.project || undefined,
+    });
+    return { todo: "added", records: [todoRecord(todo)] };
+  }
+  const matches = await searchTodos(owner, plan.text);
+  const exact = matches.filter((match) => match.exact);
+  if (exact.length === 1) {
+    await completeTodo(owner, exact[0].todo.id);
+    return { todo: "completed", records: [todoRecord(exact[0].todo)] };
+  }
+  const options = exact.length ? exact : matches;
+  return {
+    todo: options.length ? "unclear" : "not_found",
+    records: options.slice(0, 10).map(({ todo }) => todoRecord(todo)),
+  };
+}
+
+/** To-dos the owner asked the Ask box to show. */
+async function planTodos(owner: string, plan: TodoPlan) {
+  try {
+    return await findTodos(owner, plan.filter);
+  } catch (error) {
+    // The AI writes the filter, so it can be one Todoist doesn't accept.
+    if (!(error instanceof TodoistError) || !plan.filter) throw error;
+    const words = plan.text || plan.filter.replace(/search:/g, " ");
+    const found = await searchTodos(owner, words);
+    return { todos: found.map(({ todo }) => todo), more: false };
+  }
+}
+
 const VALID_STATUSES = new Set(["raw", "indexed", "edited", "local", "failed"]);
 
 function reply(body: unknown, status = 200) {
@@ -194,10 +295,14 @@ export async function handleAtlasRequest(
   const organizeAction = url.searchParams.has("organize");
   const wantCatalog = url.searchParams.has("catalog");
   const librarian = url.searchParams.has("librarian");
+  const todoAction = url.searchParams.has("todos");
   const importAction = url.searchParams.has("import");
   if (importAction && auth.type !== "session")
     return reply({ error: "Session required." }, 403);
-  if ((home || organizeAction || librarian) && user.role !== "admin")
+  if (
+    (home || organizeAction || librarian || todoAction) &&
+    user.role !== "admin"
+  )
     return reply({}, 403);
   const assistant = url.searchParams.has("conversation");
   if (assistant && auth.type !== "session")
@@ -216,6 +321,8 @@ export async function handleAtlasRequest(
     apiKeyScopesGrantScope(auth.scopes, "bookmarks:read");
 
   if (read) {
+    if (todoAction)
+      return handleTodos(user.id, "GET", url.searchParams, undefined);
     if (home) {
       const { targets, prefs } = routing(user.id);
       return reply({
@@ -227,6 +334,7 @@ export async function handleAtlasRequest(
         expand: prefs.expand,
         schemaPlanning: prefs.schemaPlanning,
         compactContext: prefs.compactContext,
+        todos: todoistConnected(user.id),
       });
     }
     if (librarian) {
@@ -333,6 +441,9 @@ export async function handleAtlasRequest(
 
   try {
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+
+    if (todoAction)
+      return await handleTodos(user.id, request.method, url.searchParams, body);
 
     if (request.method === "PATCH") {
       const parsed = patchSchema.parse(body);
@@ -611,10 +722,12 @@ export async function handleAtlasRequest(
       } | null = null;
       let expandedTerms: string | undefined;
 
-      if (prefs.expand && expand) {
-        if (prefs.schemaPlanning) {
+      const todos = todoistConnected(user.id);
+      if (todos || (prefs.expand && expand)) {
+        // Only the planner can tell a to-do request from a search.
+        if (todos || prefs.schemaPlanning) {
           const planned = await route(targets, prefs, signal, (config, s) =>
-            planQuery(question, catalog, s, config),
+            planQuery(question, catalog, s, config, todos),
           );
           if (planned) {
             plan = planned.value;
@@ -630,6 +743,39 @@ export async function handleAtlasRequest(
             planMeta = extra;
           }
         }
+      }
+
+      const planner = {
+        model: planMeta?.model,
+        host: planMeta?.host,
+        fallback: planMeta?.fallback,
+      };
+      if (plan?.todo && plan.todo.action !== "find")
+        return reply({
+          ...planner,
+          ...(await changeTodos(user.id, plan.todo, question)),
+        });
+      if (plan?.todo) {
+        const found = await planTodos(user.id, plan.todo);
+        const records = found.todos
+          .map(todoRecord)
+          .filter((item) => !sensitive(JSON.stringify(item)));
+        if (!records.length)
+          return reply({ ...planner, records, todo: "not_found" });
+        const citations = records.map((item) => toRichCitation(item));
+        const answer = await route(targets, prefs, signal, (config, s) =>
+          summarize(question, citations, s, config, prefs, {
+            totalInDb: found.more ? undefined : records.length,
+            intent: "list",
+          }),
+        );
+        return reply({
+          records,
+          answer: answer?.value,
+          model: answer?.model ?? planner.model,
+          host: answer?.host ?? planner.host,
+          fallback: answer?.fallback || planner.fallback,
+        });
       }
 
       const baseFilters = {
@@ -684,7 +830,17 @@ export async function handleAtlasRequest(
       }
 
       const matchedInDb = pool.size;
-      const records = [...pool.values()].slice(0, prefs.citations);
+      const related =
+        plan?.terms.length && !source && !kind && !tag && !factKey && todos
+          ? await searchTodos(user.id, plan.terms.join(" "), 3).catch(() => [])
+          : [];
+      const relatedTodos = related
+        .map(({ todo }) => todoRecord(todo))
+        .filter((item) => visibleToAi(item, prefs.scope));
+      const records = [
+        ...[...pool.values()].slice(0, prefs.citations),
+        ...relatedTodos,
+      ];
       const citations = records.map((item) => toRichCitation(item, false));
       const dbMeta = {
         totalInDb: catalog.totalRecords,
@@ -823,6 +979,8 @@ export async function handleAtlasRequest(
       aiStatus: organize === false ? "local" : "raw",
     });
   } catch (error) {
+    // Only the Ask box gets here, and it shows the answer as it is.
+    if (error instanceof TodoistError) return reply({ answer: error.message });
     if (error instanceof CaptureError)
       return reply({ error: error.message }, 400);
     if (error instanceof SyntaxError || error instanceof z.ZodError)

@@ -23,7 +23,9 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import Markdown from "react-markdown";
 import { useHotkeys } from "react-hotkeys-hook";
+import remarkGfm from "remark-gfm";
 
 import { useDebounce } from "@karakeep/shared-react/hooks/use-debounce";
 
@@ -629,6 +631,7 @@ export default function AtlasHome({
     hasModels: boolean;
     hosts: string[];
     expand: boolean;
+    todos?: boolean;
   }>({
     queryKey: ["atlas-ai", userId],
     enabled: !!admin,
@@ -650,6 +653,7 @@ export default function AtlasHome({
     plan?: QueryPlan | null;
     dbStats?: DbStats;
     answer?: string;
+    todo?: "added" | "completed" | "unclear" | "not_found";
     model?: string;
     host?: string;
     fallback?: boolean;
@@ -832,6 +836,7 @@ export default function AtlasHome({
             userId={userId}
             aiAvailable={canOrganize}
             aiIngestDefault={ai?.ingest}
+            todos={ai?.todos}
             onChange={() => {
               changeTerm("");
               refreshAll();
@@ -870,7 +875,7 @@ export default function AtlasHome({
                 </button>
                 {!local && (
                   <span className="text-muted-foreground">
-                    {t("atlas.ask_hint")}
+                    {t(ai.todos ? "atlas.ask_hint_todos" : "atlas.ask_hint")}
                   </span>
                 )}
                 {!local && term.trim() && (
@@ -907,21 +912,36 @@ export default function AtlasHome({
               )}
             </div>
             {smart && (
-              <p
-                className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]"
+              <div
+                className="prose prose-sm max-w-none leading-relaxed text-foreground [overflow-wrap:anywhere] dark:prose-invert"
                 dir="auto"
               >
-                {smart.answer ??
-                  t(
-                    smart.blocked
-                      ? "atlas.blocked"
-                      : smart.error
-                        ? "atlas.query_error"
-                        : evidence.length
-                          ? "atlas.unavailable"
-                          : "atlas.ask_not_found",
-                  )}
-              </p>
+                {/* Answers quote saved content, which mustn't load anything. */}
+                <Markdown
+                  remarkPlugins={[remarkGfm]}
+                  disallowedElements={["img"]}
+                  components={{
+                    a: ({ children, href }) => (
+                      <a href={href} target="_blank" rel="noopener noreferrer">
+                        {children}
+                      </a>
+                    ),
+                  }}
+                >
+                  {smart.answer ??
+                    t(
+                      smart.todo
+                        ? (`atlas.todo_${smart.todo}` as const)
+                        : smart.blocked
+                          ? "atlas.blocked"
+                          : smart.error
+                            ? "atlas.query_error"
+                            : evidence.length
+                              ? "atlas.unavailable"
+                              : "atlas.ask_not_found",
+                    )}
+                </Markdown>
+              </div>
             )}
             {smart?.dbStats && (
               <div className="flex items-start gap-1.5 text-xs text-muted-foreground">

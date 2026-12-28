@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import AtlasModels from "@/components/admin/AtlasModels";
 import ConnectedApps from "@/components/admin/ConnectedApps";
 import { Button } from "@/components/ui/button";
@@ -158,11 +159,26 @@ export default function Setup() {
     retry: false,
     queryFn: () => request(),
   });
-  const [open, setOpen] = useState<Provider | null>(null);
+  // Set when Todoist sends the owner back here.
+  const todoist = useSearchParams().get("todoist");
+  const [open, setOpen] = useState<Provider | null>(todoist ? "todoist" : null);
   const [filter, setFilter] = useState("");
   const [login, setLogin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(
+    todoist
+      ? t(
+          todoist === "connected"
+            ? "atlas.todoist_connected"
+            : "atlas.todoist_failed",
+        )
+      : "",
+  );
+  const loaded = !!data;
+  useEffect(() => {
+    if (todoist && loaded)
+      document.getElementById("todoist")?.scrollIntoView({ block: "center" });
+  }, [todoist, loaded]);
   const [organizing, setOrganizing] = useState(false);
   const [dbStatus, setDbStatus] = useState("");
   const { data: catalog } = useQuery<{
@@ -292,7 +308,7 @@ export default function Setup() {
                 const active = open === name;
                 const saved = data[name];
                 return (
-                  <div key={name}>
+                  <div key={name} id={name} className="scroll-mt-20">
                     <button
                       type="button"
                       aria-expanded={active}
@@ -337,8 +353,28 @@ export default function Setup() {
                         }}
                       >
                         <p className="text-muted-foreground">
-                          {t("atlas.source_help")}
+                          {t(
+                            name === "todoist"
+                              ? "atlas.todoist_help"
+                              : "atlas.source_help",
+                          )}
                         </p>
+                        {name === "todoist" && (
+                          <Button
+                            type="button"
+                            variant={saved ? "outline" : "default"}
+                            onClick={() =>
+                              window.location.assign("/api/atlas/todoist")
+                            }
+                          >
+                            {t(
+                              saved
+                                ? "atlas.todoist_reconnect"
+                                : "atlas.todoist_connect",
+                            )}
+                            <ArrowUpRight className="size-4" />
+                          </Button>
+                        )}
                         {name !== "github" &&
                           name !== "todoist" &&
                           name !== "raindrop" && (
@@ -477,7 +513,13 @@ export default function Setup() {
                           name !== "network" &&
                           !(name === "github" && login) && (
                             <label className="grid gap-2">
-                              {t(login ? "atlas.password" : "atlas.access_key")}
+                              {t(
+                                name === "todoist"
+                                  ? "atlas.todoist_token"
+                                  : login
+                                    ? "atlas.password"
+                                    : "atlas.access_key",
+                              )}
                               <Input
                                 key={String(login)}
                                 name="key"
@@ -489,10 +531,14 @@ export default function Setup() {
                             </label>
                           )}
                         <div className="flex flex-wrap gap-2">
-                          <Button disabled={busy} type="submit">
+                          <Button
+                            disabled={busy}
+                            type="submit"
+                            variant={name === "todoist" ? "outline" : "default"}
+                          >
                             {t("atlas.save_config")}
                           </Button>
-                          {saved && (
+                          {saved && name !== "todoist" && (
                             <Button
                               disabled={busy}
                               variant="outline"

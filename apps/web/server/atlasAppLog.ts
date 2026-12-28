@@ -15,6 +15,21 @@ async function refusal(response: Response) {
   return [body?.error, body?.error_description ?? body?.message];
 }
 
+/** Which MCP method or tool an app called, without what it sent. */
+async function calledMethod(request: Request) {
+  if (
+    request.method !== "POST" ||
+    !new URL(request.url).pathname.endsWith("/mcp")
+  )
+    return undefined;
+  const body = await request
+    .clone()
+    .json()
+    .catch(() => null);
+  const name = body?.method === "tools/call" ? body.params?.name : body?.method;
+  return typeof name === "string" ? name.slice(0, 80) : undefined;
+}
+
 /**
  * Logs a request from a connected app, so a connection the app gives up on can
  * be explained. Tokens, codes and request bodies are never logged.
@@ -24,6 +39,7 @@ export async function logAppRequest(
   handle: (request: Request) => Promise<Response>,
 ) {
   const url = new URL(request.url);
+  const call = await calledMethod(request);
   const response = await handle(request);
   const [error, reason] = await refusal(response);
   const details = {
@@ -31,6 +47,7 @@ export async function logAppRequest(
     redirect: url.searchParams.get("redirect_uri") ?? undefined,
     error: error ?? undefined,
     reason: reason ?? undefined,
+    call,
     agent: request.headers.get("user-agent")?.slice(0, 200),
   };
   logger.info(

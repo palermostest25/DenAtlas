@@ -17,6 +17,7 @@ import {
   save,
   settings,
 } from "@/server/atlasSetup";
+import { revokeTodoist } from "@/server/atlasTodoist";
 import { ensureAutoSync, importSingleSource } from "@/server/atlasSync";
 import { z } from "zod";
 
@@ -128,6 +129,8 @@ async function setup(request: Request) {
       ensureAutoSync(db.$client, user.id);
       return reply({ count: result.total, added: result.added });
     }
+    if (body.action === "remove" && body.name === "todoist")
+      await revokeTodoist(user.id).catch(() => undefined);
     save(user.id, body.name, body.action === "save" ? body.value : null);
     ensureAutoSync(db.$client, user.id);
     return reply(publicSettings(user.id));

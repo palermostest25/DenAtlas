@@ -44,15 +44,59 @@ function remember(key: string, draft?: Draft) {
   }
 }
 
+function AddTodo({ title }: { title: string }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<"adding" | "added" | "failed">();
+  async function add() {
+    setState("adding");
+    try {
+      const response = await fetch("/api/atlas?todos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: title.slice(0, 500) }),
+      });
+      setState(response.ok ? "added" : "failed");
+    } catch {
+      setState("failed");
+    }
+  }
+  return (
+    <>
+      {" "}
+      {state === "added" ? (
+        <span role="status" className="text-muted-foreground">
+          {t("atlas.todo_added")}
+        </span>
+      ) : (
+        <button
+          type="button"
+          disabled={state === "adding"}
+          onClick={() => void add()}
+          className="font-medium text-teal-800 hover:underline disabled:opacity-50 dark:text-teal-300"
+        >
+          {t("atlas.todo_add")}
+        </button>
+      )}
+      {state === "failed" && (
+        <span role="alert" className="block text-destructive">
+          {t("atlas.todo_add_error")}
+        </span>
+      )}
+    </>
+  );
+}
+
 export default function AtlasCapture({
   userId,
   aiAvailable,
   aiIngestDefault,
+  todos,
   onChange,
 }: {
   userId: string;
   aiAvailable?: boolean;
   aiIngestDefault?: boolean;
+  todos?: boolean;
   onChange: () => void;
 }) {
   const { t } = useTranslation();
@@ -322,7 +366,10 @@ export default function AtlasCapture({
                 <p className="font-medium">{t("atlas.tasks")}</p>
                 <ul className="list-inside list-disc">
                   {receipt.tasks.map((task, index) => (
-                    <li key={`${index}:${task}`}>{task}</li>
+                    <li key={`${index}:${task}`}>
+                      {task}
+                      {todos && <AddTodo title={task} />}
+                    </li>
                   ))}
                 </ul>
               </div>
