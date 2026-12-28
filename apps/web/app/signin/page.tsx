@@ -5,10 +5,25 @@ import { getServerAuthSession, isFirstUser } from "@/server/auth";
 
 import { validateRedirectUrl } from "@karakeep/shared/utils/redirectUrl";
 
+// Connecting an app such as ChatGPT sends signed-out users here with the app's
+// request in the URL. Signing in resumes that request, minus the signature
+// that's only valid for this page and the demand to sign in.
+function resumeAppRequest(
+  params: Record<string, string | string[] | undefined>,
+) {
+  if (!params.client_id || !params.sig) return undefined;
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(params)) {
+    if (/^(sig|exp|prompt|max_age|ba_.*)$/.test(name)) continue;
+    for (const item of [value ?? []].flat()) query.append(name, item);
+  }
+  return `/api/auth/oauth2/authorize?${query}`;
+}
+
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ redirectUrl?: string | string[] }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const session = await getServerAuthSession();
   if (
@@ -18,12 +33,15 @@ export default async function SignInPage({
   ) {
     redirect("/signup");
   }
-  const { redirectUrl: rawRedirectUrl } = await searchParams;
+  const params = await searchParams;
+  const rawRedirectUrl = params.redirectUrl;
   // A repeated parameter comes in as an array, which isn't a valid target
   const redirectUrl =
+    resumeAppRequest(params) ??
     (typeof rawRedirectUrl === "string"
       ? validateRedirectUrl(rawRedirectUrl)
-      : undefined) ?? "/";
+      : undefined) ??
+    "/";
   if (session) {
     redirect(redirectUrl);
   }

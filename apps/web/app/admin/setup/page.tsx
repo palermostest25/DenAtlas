@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import AtlasModels from "@/components/admin/AtlasModels";
+import ConnectedApps from "@/components/admin/ConnectedApps";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/lib/i18n/client";
@@ -267,6 +268,7 @@ export default function Setup() {
         </Button>
       </header>
       {data && <AtlasModels data={data} />}
+      <ConnectedApps />
       <section className="space-y-3">
         <h2 className="font-semibold">{t("atlas.connect")}</h2>
         <Input

@@ -708,6 +708,13 @@
       "when": 1797292800000,
       "tag": "0100_atlas_knowledge",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1798427925311,
+      "tag": "0101_oauth_provider",
+      "breakpoints": true
     }
   ]
 }

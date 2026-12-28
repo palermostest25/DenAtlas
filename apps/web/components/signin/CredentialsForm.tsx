@@ -102,7 +102,11 @@ export default function CredentialsForm({
               }
               return;
             }
-            if (isMobileAppRedirect(redirectUrl)) {
+            // Neither is a page the router can show
+            if (
+              isMobileAppRedirect(redirectUrl) ||
+              redirectUrl.startsWith("/api/")
+            ) {
               window.location.href = redirectUrl;
             } else {
               router.replace(redirectUrl);

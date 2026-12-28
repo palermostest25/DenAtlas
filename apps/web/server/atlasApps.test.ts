@@ -1,0 +1,406 @@
+import { createHash } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { getInMemoryDB } from "@karakeep/db/drizzle";
+import {
+  oauthAccessTokens,
+  oauthClients,
+  oauthConsents,
+  users,
+} from "@karakeep/db/schema";
+
+const BASE_URL = "https://atlas.test";
+const RESOURCE = `${BASE_URL}/api/mcp`;
+const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
+const VERIFIER = "a-long-enough-code-verifier-for-pkce-0123456789";
+const CHALLENGE = createHash("sha256").update(VERIFIER).digest("base64url");
+
+async function setup() {
+  vi.resetModules();
+  vi.stubEnv("DATA_DIR", path.join(os.tmpdir(), "denatlas-apps-test"));
+  vi.stubEnv("NEXTAUTH_URL", BASE_URL);
+  vi.stubEnv("NEXTAUTH_SECRET", "test-secret-test-secret-test-secret");
+  const db = getInMemoryDB(true);
+  vi.doMock("@karakeep/db", () => ({ db }));
+  vi.doMock("@karakeep/trpc/email", () => ({}));
+
+  const { auth } = await import("./auth");
+  const mcp = await import("@/app/api/mcp/route");
+  const apps = await import("./atlasApps");
+
+  function post(url: string, body: unknown, cookie?: string) {
+    return auth.handler(
+      new Request(`${BASE_URL}/api/auth${url}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: BASE_URL,
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+  }
+
+  async function register(redirect = REDIRECT) {
+    return post("/oauth2/register", {
+      client_name: "ChatGPT",
+      redirect_uris: [redirect],
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+    });
+  }
+
+  function authorize(
+    clientId: string,
+    cookie?: string,
+    extra: Record<string, string> = {},
+  ) {
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      scope: "atlas:read atlas:readwrite offline_access",
+      state: "state-1",
+      code_challenge: CHALLENGE,
+      code_challenge_method: "S256",
+      resource: RESOURCE,
+      ...extra,
+    });
+    return auth.handler(
+      new Request(`${BASE_URL}/api/auth/oauth2/authorize?${query}`, {
+        headers: { Accept: "text/html", ...(cookie ? { Cookie: cookie } : {}) },
+      }),
+    );
+  }
+
+  function token(fields: Record<string, string>) {
+    return auth.handler(
+      new Request(`${BASE_URL}/api/auth/oauth2/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ resource: RESOURCE, ...fields }),
+      }),
+    );
+  }
+
+  async function signUp(email: string) {
+    const response = await post("/sign-up/email", {
+      name: "Owner",
+      email,
+      password: "correct-horse",
+    });
+    expect(response.status).toBe(200);
+    return response.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+  }
+
+  /** Runs the whole flow the way ChatGPT and the owner's browser do. */
+  async function connect(cookie: string, scope?: string) {
+    const { client_id: clientId } = await (await register()).json();
+    const start = await authorize(clientId, cookie, scope ? { scope } : {});
+    const consentUrl = new URL(start.headers.get("location")!, BASE_URL);
+    expect(consentUrl.pathname).toBe("/connect");
+    const consent = await post(
+      "/oauth2/consent",
+      { accept: true, oauth_query: consentUrl.search.slice(1) },
+      cookie,
+    );
+    expect(consent.status).toBe(200);
+    const back = new URL((await consent.json()).url);
+    const response = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      code: back.searchParams.get("code")!,
+      code_verifier: VERIFIER,
+      redirect_uri: REDIRECT,
+    });
+    expect(response.status).toBe(200);
+    return { clientId, back, tokens: await response.json() };
+  }
+
+  async function rpc(accessToken: string | null, method: string, params = {}) {
+    const response = await mcp.POST(
+      new Request(RESOURCE, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": "2025-11-25",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+    );
+    const text = await response.text();
+    const data = /^data: (.+)$/m.exec(text)?.[1] ?? text;
+    return { response, body: JSON.parse(data) };
+  }
+
+  async function call(accessToken: string, name: string, args = {}) {
+    const { body } = await rpc(accessToken, "tools/call", {
+      name,
+      arguments: args,
+    });
+    const text: string = body.result.content[0].text;
+    return body.result.isError ? { error: text } : JSON.parse(text);
+  }
+
+  return { db, apps, register, authorize, token, signUp, connect, rpc, call };
+}
+
+let env: Awaited<ReturnType<typeof setup>>;
+
+describe("apps connected over MCP", () => {
+  beforeEach(async () => {
+    env = await setup();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  test("points a caller without a valid token at the sign-in metadata", async () => {
+    for (const token of [null, "made-up"]) {
+      const { response } = await env.rpc(token, "tools/list");
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).toContain(
+        `resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/api/mcp"`,
+      );
+    }
+    const { GET: resource } =
+      await import("@/app/.well-known/oauth-protected-resource/[[...path]]/route");
+    const document = await (
+      await resource(new Request(BASE_URL), {
+        params: Promise.resolve({ path: ["api", "mcp"] }),
+      })
+    ).json();
+    expect(document).toMatchObject({
+      resource: RESOURCE,
+      authorization_servers: [`${BASE_URL}/api/auth`],
+    });
+    const { GET: server } =
+      await import("@/app/.well-known/oauth-authorization-server/api/auth/route");
+    const metadata = await (
+      await server(
+        new Request(
+          `${BASE_URL}/.well-known/oauth-authorization-server/api/auth`,
+        ),
+      )
+    ).json();
+    expect(metadata).toMatchObject({
+      issuer: `${BASE_URL}/api/auth`,
+      registration_endpoint: `${BASE_URL}/api/auth/oauth2/register`,
+      code_challenge_methods_supported: ["S256"],
+      authorization_response_iss_parameter_supported: true,
+    });
+    expect(metadata.token_endpoint_auth_methods_supported).toContain("none");
+  });
+
+  test("only registers apps that return to ChatGPT", async () => {
+    expect((await env.register()).ok).toBe(true);
+    expect(
+      (await env.register("https://chatgpt.com/connector/oauth/abc-1_2")).ok,
+    ).toBe(true);
+    for (const uri of [
+      "https://evil.test/connector_platform_oauth_redirect",
+      "https://chatgpt.com.evil.test/connector_platform_oauth_redirect",
+      "https://chatgpt.com/share/anything",
+      "https://chatgpt.com/connector/oauth/a?next=https://evil.test",
+      "http://chatgpt.com/connector_platform_oauth_redirect",
+    ])
+      expect((await env.register(uri)).status).toBe(400);
+  });
+
+  test("keeps a bounded number of unapproved registrations", async () => {
+    const connected = await env.connect(await env.signUp("a@example.com"));
+    for (let i = 0; i < 55; i++) await env.register();
+    const clients = await env.db.select().from(oauthClients);
+    expect(clients).toHaveLength(51);
+    expect(clients.map((c) => c.clientId)).toContain(connected.clientId);
+  });
+
+  test("asks for a sign-in first, and needs consent and PKCE", async () => {
+    const { client_id } = await (await env.register()).json();
+    const start = await env.authorize(client_id);
+    expect(start.headers.get("location")).toMatch(/^\/signin\?.*sig=/);
+
+    const cookie = await env.signUp("a@example.com");
+    const noPkce = await env.authorize(client_id, cookie, {
+      code_challenge: "",
+      code_challenge_method: "",
+    });
+    expect(noPkce.headers.get("location") ?? "").not.toContain("code=");
+
+    const { back } = await env.connect(cookie);
+    expect(back.origin + back.pathname).toBe(REDIRECT);
+    expect(back.searchParams.get("state")).toBe("state-1");
+    expect(back.searchParams.get("iss")).toBe(`${BASE_URL}/api/auth`);
+  });
+
+  test("stores tokens hashed and refreshes them", async () => {
+    const { clientId, tokens } = await env.connect(
+      await env.signUp("a@example.com"),
+    );
+    const [stored] = await env.db.select().from(oauthAccessTokens);
+    expect(stored.token).not.toBe(tokens.access_token);
+    const refreshed = await env.token({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: tokens.refresh_token,
+    });
+    expect(refreshed.status).toBe(200);
+    const next = await refreshed.json();
+    expect((await env.rpc(next.access_token, "tools/list")).response.ok).toBe(
+      true,
+    );
+  });
+
+  test("rejects expired tokens and tokens for another audience", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const status = async () =>
+      (await env.rpc(tokens.access_token, "tools/list")).response.status;
+    expect(await status()).toBe(200);
+    await env.db.update(oauthAccessTokens).set({ resources: null });
+    expect(await status()).toBe(401);
+    await env.db.update(oauthAccessTokens).set({
+      resources: JSON.stringify([RESOURCE]),
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    expect(await status()).toBe(401);
+  });
+
+  test("disconnecting ends access at once", async () => {
+    const { clientId, tokens } = await env.connect(
+      await env.signUp("a@example.com"),
+    );
+    const [owner] = await env.db.select().from(users);
+    expect(await env.apps.connectedApps(owner.id)).toMatchObject([
+      { clientId, name: "ChatGPT", lastUsedAt: expect.any(String) },
+    ]);
+    await env.apps.disconnectApp(owner.id, clientId);
+    expect(await env.apps.connectedApps(owner.id)).toEqual([]);
+    expect(
+      (await env.rpc(tokens.access_token, "tools/list")).response.status,
+    ).toBe(401);
+    expect(
+      (
+        await env.token({
+          grant_type: "refresh_token",
+          client_id: clientId,
+          refresh_token: tokens.refresh_token,
+        })
+      ).ok,
+    ).toBe(false);
+    expect(await env.db.select().from(oauthConsents)).toEqual([]);
+  });
+
+  test("is for the owner only", async () => {
+    await env.signUp("a@example.com");
+    const { tokens } = await env.connect(await env.signUp("b@example.com"));
+    const { response } = await env.rpc(tokens.access_token, "tools/list");
+    expect(response.status).toBe(403);
+  });
+
+  test("marks which tools change things", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const { body } = await env.rpc(tokens.access_token, "tools/list");
+    const tools = body.result.tools as {
+      name: string;
+      annotations: { readOnlyHint?: boolean; destructiveHint?: boolean };
+    }[];
+    const names = (test: (t: (typeof tools)[number]) => unknown) =>
+      tools.filter(test).map((t) => t.name);
+    expect(names((t) => t.annotations.readOnlyHint)).toEqual([
+      "search_atlas",
+      "get_atlas_item",
+      "atlas_overview",
+    ]);
+    expect(names((t) => t.annotations.destructiveHint)).toEqual([
+      "edit_atlas_item",
+      "delete_atlas_item",
+      "organise_atlas",
+    ]);
+  });
+
+  test("adds, finds, edits and deletes an item", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const call = env.call.bind(null, tokens.access_token);
+    const text = "Sourdough starter guide https://bread.example/starter";
+    const { saved } = await call("add_to_atlas", { text });
+    expect(saved).toHaveLength(1);
+    expect(saved[0].source).toBe("ChatGPT");
+    const again = await call("add_to_atlas", { text });
+    expect(again.saved[0].itemId).toBe(saved[0].itemId);
+
+    const { itemId } = saved[0];
+    await call("edit_atlas_item", { itemId, title: "Bread", tags: ["baking"] });
+    const found = await call("search_atlas", { tags: ["baking"] });
+    expect(found.items).toMatchObject([
+      { itemId, title: "Bread", url: "https://bread.example/starter" },
+    ]);
+    expect(await call("get_atlas_item", { itemId })).toMatchObject({
+      title: "Bread",
+      savedWith: [],
+    });
+    expect(await call("atlas_overview")).toMatchObject({ totalItems: 1 });
+    expect(await call("delete_atlas_item", { itemId })).toMatchObject({
+      deleted: true,
+    });
+    expect(await call("get_atlas_item", { itemId })).toHaveProperty("error");
+  });
+
+  test("won't delete items saved together without confirmation", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const call = env.call.bind(null, tokens.access_token);
+    const { saved } = await call("add_to_atlas", {
+      text: "Read https://one.example/a\nRead https://two.example/b",
+    });
+    expect(saved.length).toBeGreaterThan(1);
+    const { itemId } = saved[0];
+    const refused = await call("delete_atlas_item", { itemId });
+    expect(refused).toMatchObject({ deleted: false });
+    expect(refused.savedWith).toHaveLength(saved.length - 1);
+    await call("delete_atlas_item", { itemId, deleteTogether: true });
+    expect((await call("search_atlas")).totalMatched).toBe(0);
+  });
+
+  test("a read-only grant can't write", async () => {
+    const { tokens } = await env.connect(
+      await env.signUp("a@example.com"),
+      "atlas:read offline_access",
+    );
+    const denied = await env.call(tokens.access_token, "add_to_atlas", {
+      text: "Nope",
+    });
+    expect(denied.error).toContain("permission");
+    expect(
+      (await env.call(tokens.access_token, "search_atlas")).totalMatched,
+    ).toBe(0);
+  });
+
+  test("keeps infrastructure items out unless the owner shares them", async () => {
+    const { tokens } = await env.connect(await env.signUp("a@example.com"));
+    const [owner] = await env.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "a@example.com"));
+    const { capture } = await import("@karakeep/db/atlas");
+    capture(env.db.$client, owner.id, {
+      requestId: crypto.randomUUID(),
+      text: "Router admin https://192.168.1.1/",
+      source: "network:lan",
+    });
+    const found = await env.call(tokens.access_token, "search_atlas", {
+      query: "router",
+    });
+    expect(found.items).toEqual([]);
+    expect(found.hidden).toContain("1 matches");
+  });
+});

@@ -1,6 +1,17 @@
 import { cache } from "react";
 import { TURNSTILE_TOKEN_HEADER } from "@/lib/auth/constants";
+import {
+  isAllowedAppRedirect,
+  MCP_RESOURCE,
+  MCP_SCOPES,
+  pruneExpiredTokens,
+  pruneUnusedClients,
+} from "@/server/atlasApps";
 import { getClientIp } from "@/server/clientIp";
+import {
+  getOAuthProviderApi,
+  oauthProvider,
+} from "@better-auth/oauth-provider";
 import { createId } from "@paralleldrive/cuid2";
 import { count } from "drizzle-orm";
 import { headers } from "next/headers";
@@ -15,6 +26,13 @@ import type { GenericOAuthConfig } from "better-auth/plugins";
 import { db } from "@karakeep/db";
 import {
   accounts,
+  oauthAccessTokens,
+  oauthClientAssertions,
+  oauthClientResources,
+  oauthClients,
+  oauthConsents,
+  oauthRefreshTokens,
+  oauthResources,
   sessions,
   users,
   verificationTokens,
@@ -65,6 +83,12 @@ const ALLOWED_PATHS = new Set([
   "/change-password",
   "/sign-in/social",
   "/callback/:id",
+  // Connecting ChatGPT and other assistants
+  "/oauth2/register",
+  "/oauth2/authorize",
+  "/oauth2/consent",
+  "/oauth2/token",
+  "/oauth2/revoke",
 ]);
 
 const PASSWORD_PATHS = new Set([
@@ -124,6 +148,16 @@ const RATE_LIMITS: Record<string, RateLimitConfig> = {
     windowMs: 15 * 60 * 1000,
     maxRequests: 5,
   },
+  "/oauth2/register": {
+    name: "auth.oauthRegister",
+    windowMs: 60 * 1000,
+    maxRequests: 10,
+  },
+  "/oauth2/token": {
+    name: "auth.oauthToken",
+    windowMs: 60 * 1000,
+    maxRequests: 60,
+  },
 };
 
 // Limits per target email, on top of the per-IP ones above. They keep working
@@ -148,6 +182,8 @@ const zSignUpBody = z.object({
   email: z.string().email(),
   password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
 });
+
+const zRegisterBody = z.object({ redirect_uris: z.array(z.string()).min(1) });
 
 const zEmailBody = z.object({ email: z.string() });
 
@@ -344,6 +380,16 @@ function checkAllowed(path: string) {
   }
 }
 
+async function checkAppRegistration(body: unknown) {
+  const parsed = zRegisterBody.safeParse(body);
+  if (!parsed.success || !parsed.data.redirect_uris.every(isAllowedAppRedirect))
+    throw new APIError("BAD_REQUEST", {
+      error: "invalid_redirect_uri",
+      error_description: "Only ChatGPT can connect to this server.",
+    });
+  await pruneUnusedClients();
+}
+
 function logSignInFailure(path: string, body: unknown, returned: unknown) {
   if (path !== "/sign-in/email" || !isAPIError(returned)) {
     return;
@@ -427,6 +473,24 @@ export const oauthProviders = oauthConfig
   ? [{ id: CUSTOM_OAUTH_PROVIDER_ID, name: serverConfig.auth.oauth.name }]
   : [];
 
+// Lets ChatGPT sign in to the MCP server. Tokens are opaque and looked up on
+// every call, so disconnecting an app takes effect at once.
+const appProvider = oauthProvider({
+  disableJwtPlugin: true,
+  loginPage: "/signin",
+  consentPage: "/connect",
+  scopes: [...MCP_SCOPES],
+  grantTypes: ["authorization_code", "refresh_token"],
+  resources: [{ identifier: MCP_RESOURCE, name: "DenAtlas" }],
+  enforcePerClientResources: false,
+  allowDynamicClientRegistration: true,
+  allowUnauthenticatedClientRegistration: true,
+  refreshTokenExpiresIn: 90 * 24 * 60 * 60,
+  // A retry after a dropped response gets the same tokens instead of being
+  // treated as theft, which would disconnect the app.
+  refreshTokenReuseInterval: 30,
+});
+
 export const auth = betterAuth({
   appName: "Karakeep",
   baseURL: serverConfig.publicUrl,
@@ -451,6 +515,13 @@ export const auth = betterAuth({
       account: accounts,
       session: sessions,
       verificationToken: verificationTokens,
+      oauthClient: oauthClients,
+      oauthResource: oauthResources,
+      oauthClientResource: oauthClientResources,
+      oauthRefreshToken: oauthRefreshTokens,
+      oauthAccessToken: oauthAccessTokens,
+      oauthConsent: oauthConsents,
+      oauthClientAssertion: oauthClientAssertions,
     },
   }),
   session: {
@@ -607,6 +678,12 @@ export const auth = betterAuth({
       if (ctx.path === "/sign-up/email") {
         await checkSignUp(ctx.body, ctx.headers);
       }
+      if (ctx.path === "/oauth2/register") {
+        await checkAppRegistration(ctx.body);
+      }
+      if (ctx.path === "/oauth2/token") {
+        await pruneExpiredTokens();
+      }
     }),
     after: createAuthMiddleware(async (ctx) => {
       const returned = ctx.context.returned;
@@ -619,8 +696,35 @@ export const auth = betterAuth({
   onAPIError: {
     errorURL: "/signin",
   },
-  plugins: oauthConfig ? [genericOAuth({ config: [oauthConfig] })] : [],
+  plugins: [
+    appProvider,
+    ...(oauthConfig ? [genericOAuth({ config: [oauthConfig] })] : []),
+  ],
 });
+
+/** Resolves an access token issued to a connected app for the MCP server. */
+export async function verifyAppToken(token: string) {
+  const provider = getOAuthProviderApi(
+    { context: await auth.$context } as Parameters<
+      typeof getOAuthProviderApi
+    >[0],
+    appProvider.options,
+  );
+  let payload;
+  try {
+    payload = await provider.requireActiveAccessToken(token);
+  } catch (error) {
+    if (isAPIError(error)) return null;
+    throw error;
+  }
+  const audience = [payload.aud ?? []].flat();
+  if (!payload.sub || !audience.includes(MCP_RESOURCE)) return null;
+  return {
+    userId: payload.sub,
+    clientId: String(payload.client_id),
+    scopes: String(payload.scope ?? "").split(" "),
+  };
+}
 
 async function fetchServerAuthSession(): Promise<AuthSession | null> {
   let session;

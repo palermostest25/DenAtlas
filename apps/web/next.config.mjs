@@ -33,6 +33,17 @@ const nextConfig = {
   async headers() {
     return [
       {
+        // Approving an app has to be a deliberate click on this page.
+        source: "/connect",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'none'",
+          },
+        ],
+      },
+      {
         // Routes this applies to
         source: "/api/(.*)",
         // Headers
