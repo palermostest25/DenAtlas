@@ -279,3 +279,64 @@ it("finds one of something when asked for several", async () => {
   ])
     expect(search(query)).toEqual([title]);
 });
+
+it("notes when a service is removed, and when it's back", async () => {
+  const both = {
+    "containers:h1:vault": "Vault\nState: running",
+    "containers:h1:2fauth": "2FAuth\nState: running",
+    "containers:h2:other": "Other\nState: running",
+  };
+  await sync(ARCANE, both);
+  for (const { evidenceId, title } of records())
+    saveStructure(db, "u1", evidenceId!, {
+      title,
+      facts: { status: "running", port: "10000" },
+      status: "indexed",
+    });
+  const find = () => records().find((record) => record.title === "2FAuth")!;
+
+  // Host h2 didn't answer, so nothing is known about what runs there.
+  const { "containers:h1:vault": vault } = both;
+  const left = { "containers:h1:vault": vault };
+  expect(await sync(ARCANE, left)).toMatchObject({ added: 0, updated: 1 });
+  expect(find()).toMatchObject({
+    status: "indexed",
+    facts: {
+      status: expect.stringMatching(/^not found since \d{4}-\d{2}-\d{2}$/),
+      port: "10000",
+    },
+  });
+  expect(find().text).toMatch(/Not found since/);
+  expect(
+    records().find((record) => record.title === "Other")!.facts.status,
+  ).toBe("running");
+  expect(await sync(ARCANE, left)).toMatchObject({ updated: 0 });
+
+  expect(await sync(ARCANE, both)).toMatchObject({ added: 0, updated: 1 });
+  expect(find()).toMatchObject({ status: "raw", facts: { port: "10000" } });
+  expect(find().facts.status).toBeUndefined();
+  expect(find().text).not.toMatch(/Not found/);
+});
+
+it("gives a device a day to come back before calling it gone", async () => {
+  const at = (hours: number, ids: string[]) =>
+    saveItems(
+      db,
+      "u1",
+      ids.map((id) => ({
+        source: "network:primary" as never,
+        externalId: `device:${id}`,
+        text: `Device ${id}`,
+      })),
+      Date.parse("2026-12-28T00:00:00Z") + hours * 3600_000,
+    );
+  await at(0, ["tv", "printer"]);
+  expect((await at(1, ["tv"])).updated).toBe(0);
+  await at(20, ["tv", "printer"]);
+  expect((await at(30, ["tv"])).updated).toBe(0);
+  expect((await at(54, ["tv"])).updated).toBe(1);
+  expect(search("printer")).toEqual(["Device printer"]);
+  expect(
+    records().find((record) => record.title === "Device printer")!.text,
+  ).toContain("Not found since 2026-12-29");
+});

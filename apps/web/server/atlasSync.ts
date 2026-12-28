@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import type Database from "better-sqlite3";
 
-import { syncCapture, syncKarakeepBookmarks } from "@karakeep/db/atlas";
+import {
+  markMissing,
+  syncCapture,
+  syncKarakeepBookmarks,
+} from "@karakeep/db/atlas";
 
 import { startLibrarian } from "./atlasLibrarian";
 import { isSlot } from "./atlasModels";
@@ -36,6 +40,11 @@ interface SchedulerEntry {
 const syncRegistry: Map<string, SchedulerEntry> = ((
   globalThis as { __atlasAutoSync?: Map<string, SchedulerEntry> }
 ).__atlasAutoSync ??= new Map());
+
+/** Whether a connection's items are copied here. To-dos are looked up live. */
+function isImported(name: Provider) {
+  return !isSlot(name) && name !== "todoist";
+}
 
 function entryFor(owner: string, intervalHours: number): SchedulerEntry {
   let entry = syncRegistry.get(owner);
@@ -115,11 +124,68 @@ function replacedIds(
   return replaced;
 }
 
+// How long something has to be gone before it counts as removed. Arcane knows
+// for sure, while a device can be asleep or a web page slow to answer.
+const REMOVED_AFTER_HOURS: Partial<Record<Provider, number>> = {
+  arcane: 0,
+  proxmox: 24,
+  truenas: 24,
+  network: 24,
+};
+const missingSince: Map<string, number> = ((
+  globalThis as { __atlasMissing?: Map<string, number> }
+).__atlasMissing ??= new Map());
+
+/** Notes which services are gone, so they don't look as if they still run. */
+function markRemoved(
+  db: Connection,
+  owner: string,
+  items: Awaited<ReturnType<typeof readSource>>,
+  now: number,
+) {
+  const source = items[0]?.source;
+  const provider = source?.split(":")[0] as Provider;
+  const hours = REMOVED_AFTER_HOURS[provider];
+  if (hours === undefined) return 0;
+  // Arcane's items are grouped by host too, and a host can be unreachable.
+  const group = (externalId: string) =>
+    externalId.slice(
+      0,
+      provider === "arcane"
+        ? externalId.lastIndexOf(":")
+        : externalId.indexOf(":"),
+    );
+  const live = new Set(items.flatMap((item) => [item.externalId, item.was]));
+  // A part of the service that reported nothing at all may just have failed.
+  const groups = new Set(items.map((item) => group(item.externalId)));
+  const saved = db
+    .prepare(
+      "SELECT DISTINCT externalId FROM atlasReceipts WHERE owner=? AND source=? AND externalId IS NOT NULL",
+    )
+    .all(owner, source) as { externalId: string }[];
+  let marked = 0;
+  for (const { externalId } of saved) {
+    const key = JSON.stringify([owner, source, externalId]);
+    if (live.has(externalId)) {
+      missingSince.delete(key);
+      continue;
+    }
+    if (!groups.has(group(externalId))) continue;
+    const since = missingSince.get(key) ?? now;
+    missingSince.set(key, since);
+    if (now - since < hours * 3600_000) continue;
+    const date = new Date(since).toISOString();
+    if (markMissing(db, owner, source, externalId, date)) marked++;
+  }
+  return marked;
+}
+
 /** Saves what a service reports now, updating the items it reported before. */
 export async function saveItems(
   db: Connection,
   owner: string,
   items: Awaited<ReturnType<typeof readSource>>,
+  now = Date.now(),
 ) {
   const replaced = replacedIds(db, owner, items);
   const counts = { total: items.length, added: 0, updated: 0 };
@@ -146,6 +212,7 @@ export async function saveItems(
       // Skip items that fail validation (e.g. embedded credentials) without failing the whole sync.
     }
   }
+  counts.updated += markRemoved(db, owner, items, now);
   return counts;
 }
 
@@ -156,7 +223,7 @@ export async function importSingleSource(
   signal: AbortSignal,
 ) {
   const value = settings(owner)[name];
-  if (!value || isSlot(name)) throw Error("Connection not found");
+  if (!value || !isImported(name)) throw Error("Connection not found");
   const { prefs } = routing(owner);
   const items = await readSource(name, value, signal, prefs.probeWebUi);
   return saveItems(db, owner, items);
@@ -189,7 +256,7 @@ export async function syncAllSources(
     }
 
     const saved = settings(owner);
-    const names = (Object.keys(saved) as Provider[]).filter((n) => !isSlot(n));
+    const names = (Object.keys(saved) as Provider[]).filter(isImported);
     for (const name of names) {
       if (signal?.aborted) break;
       try {
@@ -230,9 +297,7 @@ export function ensureAutoSync(db: Connection, owner: string) {
   const hours = prefs.syncHours;
   const entry = entryFor(owner, hours);
   const saved = settings(owner);
-  const hasConnectors = (Object.keys(saved) as Provider[]).some(
-    (n) => !isSlot(n),
-  );
+  const hasConnectors = (Object.keys(saved) as Provider[]).some(isImported);
 
   if (!hours || !hasConnectors) {
     if (entry.timer) {

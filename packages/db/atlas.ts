@@ -393,6 +393,76 @@ function syncedCopies(db: Connection, owner: string, receipt: string) {
   }));
 }
 
+const MISSING = /(?:^|\n)Not found since \d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Notes that a connected service stopped reporting an item, so it no longer
+ * reads as if it's still running. syncCapture() takes the note away again when
+ * the item is back.
+ */
+export function markMissing(
+  db: Connection,
+  owner: string,
+  source: string,
+  externalId: string,
+  now = new Date().toISOString(),
+) {
+  const note = `Not found since ${now.slice(0, 10)}`;
+  const copies = db
+    .prepare(
+      "SELECT id,raw FROM atlasReceipts WHERE owner=? AND source=? AND externalId=?",
+    )
+    .all(owner, source, externalId) as { id: string; raw: string }[];
+  const present = copies.filter((copy) => !MISSING.test(copy.raw));
+  if (!present.length) return false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { id, raw } of present) {
+      db.prepare("UPDATE atlasReceipts SET raw=? WHERE owner=? AND id=?").run(
+        `${raw}\n${note}`,
+        owner,
+        id,
+      );
+      for (const { evidenceId, title, url, body, record } of syncedCopies(
+        db,
+        owner,
+        id,
+      )) {
+        db.prepare(
+          "UPDATE atlasEvidence SET body=? WHERE evidenceId=? AND owner=?",
+        ).run(`${body}\n${note}`, evidenceId, owner);
+        if (record)
+          writeStructureTx(
+            db,
+            owner,
+            evidenceId,
+            title,
+            !!url,
+            {
+              ...record,
+              // First, so the limit on facts can't drop it.
+              facts: Object.assign({ status: "" }, record.facts, {
+                status: note.toLowerCase(),
+              }),
+            },
+            now,
+          );
+      }
+    }
+    db.exec("COMMIT");
+    return true;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Takes back what markMissing() wrote about an item. */
+function withoutMissing(facts: Record<string, string> = {}) {
+  const { status, ...rest } = facts;
+  return status?.startsWith("not found since") ? rest : facts;
+}
+
 /**
  * Saves the current state of an item from a connected service. Unlike
  * capture(), a change updates the copy that's already there. Older copies of
@@ -436,7 +506,9 @@ export function syncCapture(
 
   const { entries, tasks } = extract(owner, input);
   const known = new Set(kept.raw.split("\n"));
-  const hasNews = input.text.split("\n").some((line) => !known.has(line));
+  const hasNews =
+    MISSING.test(kept.raw) ||
+    input.text.split("\n").some((line) => !known.has(line));
 
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -519,6 +591,7 @@ export function syncCapture(
           !!entry.url,
           {
             ...record,
+            facts: withoutMissing(record.facts),
             status:
               hasNews && ["indexed", "failed"].includes(record.status)
                 ? "raw"
