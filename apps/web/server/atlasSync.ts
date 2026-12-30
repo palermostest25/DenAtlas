@@ -6,12 +6,14 @@ import {
   markMissing,
   syncCapture,
   syncKarakeepBookmarks,
+  undo,
 } from "@karakeep/db/atlas";
 
 import { startLibrarian } from "./atlasLibrarian";
 import { isSlot } from "./atlasModels";
 import { readSource, routing, settings } from "./atlasSetup";
 import type { Provider } from "./atlasSetup";
+import { DONE_TODOS, doneTodos } from "./atlasTodoist";
 
 type Connection = Pick<Database.Database, "prepare" | "exec">;
 
@@ -41,10 +43,10 @@ const syncRegistry: Map<string, SchedulerEntry> = ((
   globalThis as { __atlasAutoSync?: Map<string, SchedulerEntry> }
 ).__atlasAutoSync ??= new Map());
 
-/** Whether a connection's items are copied here. To-dos are looked up live. */
-function isImported(name: Provider) {
-  return !isSlot(name) && name !== "todoist";
-}
+type SourceItem = Awaited<ReturnType<typeof readSource>>[number] & {
+  /** When it happened, if that isn't now. */
+  savedAt?: string;
+};
 
 function entryFor(owner: string, intervalHours: number): SchedulerEntry {
   let entry = syncRegistry.get(owner);
@@ -88,11 +90,7 @@ function serviceKey(text: string) {
  * Finds the copies left behind by containers that have since been replaced,
  * from when each container was known by an id that changed on every update.
  */
-function replacedIds(
-  db: Connection,
-  owner: string,
-  items: Awaited<ReturnType<typeof readSource>>,
-) {
+function replacedIds(db: Connection, owner: string, items: SourceItem[]) {
   const live = new Set(items.flatMap((item) => [item.externalId, item.was]));
   const byService = new Map<string, string>();
   const groups = new Set<string>();
@@ -140,7 +138,7 @@ const missingSince: Map<string, number> = ((
 function markRemoved(
   db: Connection,
   owner: string,
-  items: Awaited<ReturnType<typeof readSource>>,
+  items: SourceItem[],
   now: number,
 ) {
   const source = items[0]?.source;
@@ -184,12 +182,12 @@ function markRemoved(
 export async function saveItems(
   db: Connection,
   owner: string,
-  items: Awaited<ReturnType<typeof readSource>>,
+  items: SourceItem[],
   now = Date.now(),
 ) {
   const replaced = replacedIds(db, owner, items);
   const counts = { total: items.length, added: 0, updated: 0 };
-  for (const { was, ...item } of items) {
+  for (const { was, savedAt, ...item } of items) {
     try {
       const result = syncCapture(
         db,
@@ -203,6 +201,7 @@ export async function saveItems(
           ),
         },
         [...(was ? [was] : []), ...(replaced.get(item.externalId) ?? [])],
+        savedAt,
       );
       if (result === "unchanged") continue;
       counts[result]++;
@@ -216,6 +215,43 @@ export async function saveItems(
   return counts;
 }
 
+// How far back each sync looks, once everything before has been saved.
+const RECENTLY_DONE = 90 * 24 * 3600_000;
+
+/** Saves what the owner has ticked off. Open to-dos are only looked up live. */
+async function saveDoneTodos(
+  db: Connection,
+  owner: string,
+  signal: AbortSignal,
+) {
+  const saved = db
+    .prepare(
+      `SELECT r.id,r.externalId,
+        r.why IS NOT NULL OR EXISTS (
+          SELECT 1 FROM atlasEvidence e
+          JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
+          WHERE e.owner=r.owner AND e.receipt=r.id AND rec.status='edited'
+        ) edited
+       FROM atlasReceipts r WHERE r.owner=? AND r.source=?`,
+    )
+    .all(owner, DONE_TODOS) as {
+    id: string;
+    externalId: string;
+    edited: number;
+  }[];
+  const { items, open } = await doneTodos(
+    owner,
+    saved.length ? Date.now() - RECENTLY_DONE : null,
+    signal,
+  );
+  const counts = await saveItems(db, owner, items);
+  // One that was put back isn't done after all. The owner's own words stay.
+  for (const { id, externalId, edited } of saved)
+    if (open.has(externalId) && !edited && undo(db, owner, id))
+      counts.updated++;
+  return counts;
+}
+
 export async function importSingleSource(
   db: Connection,
   owner: string,
@@ -223,7 +259,8 @@ export async function importSingleSource(
   signal: AbortSignal,
 ) {
   const value = settings(owner)[name];
-  if (!value || !isImported(name)) throw Error("Connection not found");
+  if (!value || isSlot(name)) throw Error("Connection not found");
+  if (name === "todoist") return saveDoneTodos(db, owner, signal);
   const { prefs } = routing(owner);
   const items = await readSource(name, value, signal, prefs.probeWebUi);
   return saveItems(db, owner, items);
@@ -256,7 +293,9 @@ export async function syncAllSources(
     }
 
     const saved = settings(owner);
-    const names = (Object.keys(saved) as Provider[]).filter(isImported);
+    const names = (Object.keys(saved) as Provider[]).filter(
+      (name) => !isSlot(name),
+    );
     for (const name of names) {
       if (signal?.aborted) break;
       try {
@@ -297,7 +336,9 @@ export function ensureAutoSync(db: Connection, owner: string) {
   const hours = prefs.syncHours;
   const entry = entryFor(owner, hours);
   const saved = settings(owner);
-  const hasConnectors = (Object.keys(saved) as Provider[]).some(isImported);
+  const hasConnectors = (Object.keys(saved) as Provider[]).some(
+    (name) => !isSlot(name),
+  );
 
   if (!hours || !hasConnectors) {
     if (entry.timer) {

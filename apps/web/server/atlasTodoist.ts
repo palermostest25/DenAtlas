@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AtlasRecord } from "@karakeep/db/atlas";
 import serverConfig from "@karakeep/shared/config";
 
+import { sensitive } from "./atlasModels";
 import { save, settings } from "./atlasSetup";
 
 const API = "https://api.todoist.com";
@@ -54,6 +55,23 @@ const pageSchema = z.object({
   next_cursor: z.string().nullish(),
 });
 const projectSchema = z.object({ id: z.string(), name: z.string() });
+
+/** Where to-dos that have been ticked off are saved in the atlas. */
+export const DONE_TODOS = "todoist:primary";
+
+const doneSchema = taskSchema.extend({
+  completed_at: z.iso.datetime({ offset: true }),
+  completed_by_uid: z.string().nullish(),
+});
+type DoneTodo = z.infer<typeof doneSchema>;
+const donePageSchema = z.object({
+  items: z.array(z.unknown()),
+  next_cursor: z.string().nullish(),
+});
+const userSchema = z.object({ id: z.string(), joined_at: z.string() });
+
+// Todoist gives up to three months of finished to-dos at a time.
+const DONE_WINDOW = 89 * 24 * 3600_000;
 
 function savedKey(owner: string) {
   const key = settings(owner).todoist?.key;
@@ -276,6 +294,10 @@ export async function completeTodo(owner: string, id: string, done = true) {
   await call(owner, "POST", `/tasks/${id}/${done ? "close" : "reopen"}`);
 }
 
+function todoUrl(id: string) {
+  return `https://app.todoist.com/app/task/${encodeURIComponent(id)}`;
+}
+
 /** Shows a to-do the way saved items are shown, without saving it. */
 export function todoRecord(todo: Todo): AtlasRecord {
   const facts: Record<string, string> = {};
@@ -289,7 +311,7 @@ export function todoRecord(todo: Todo): AtlasRecord {
     id: `todoist:${todo.id}`,
     evidenceId: null,
     title: todo.content.replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1"),
-    url: `https://app.todoist.com/app/task/${encodeURIComponent(todo.id)}`,
+    url: todoUrl(todo.id),
     text: [todo.content, todo.description].filter(Boolean).join("\n"),
     source: "Todoist",
     createdAt: todo.added_at ?? new Date().toISOString(),
@@ -303,6 +325,112 @@ export function todoRecord(todo: Todo): AtlasRecord {
     keywords: "",
     status: "raw",
     aiModel: null,
+  };
+}
+
+function withoutScheme(link: string) {
+  const plain = link.replace(/^https?:\/\//i, "");
+  // Longer links are mostly tracking codes.
+  return plain.length > 120 ? plain.split(/[/?#]/)[0] : plain;
+}
+
+/**
+ * A finished to-do as text to save, or null if it may hold a password. Its own
+ * link comes first and any others lose their https://, since every full link in
+ * a capture becomes an item of its own.
+ */
+function doneItem(todo: DoneTodo, project?: string) {
+  const { content, description, labels } = todo;
+  const written = `${content}\n${description ?? ""}`;
+  if (sensitive(written) || /\bpass(?:word|code|phrase)s?\b/i.test(written))
+    return null;
+  const plain = (text: string) =>
+    text
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, "$1 $2")
+      .replace(/https?:\/\/\S+/gi, withoutScheme);
+  const title = plain(
+    content.replace(/\[([^\]]+)\]\(https?:\/\/[^)\s]+\)/gi, "$1"),
+  );
+  return {
+    source: DONE_TODOS,
+    externalId: todo.id,
+    savedAt: new Date(todo.completed_at).toISOString(),
+    text: [
+      `${todoUrl(todo.id)} ${title}`,
+      `To-do ticked off in Todoist on ${todo.completed_at.slice(0, 10)}`,
+      plain(content) !== title && plain(content),
+      description && plain(description),
+      project && `Project: ${project}`,
+      labels?.length && `Labels: ${labels.join(", ")}`,
+    ]
+      .filter(Boolean)
+      .join("\n")
+      // Captures set lines that start like this aside.
+      .replace(/^\s*(?=todo:|remind me\b|\[ \])/gim, "- "),
+  };
+}
+
+/**
+ * What the owner has ticked off since a date, or ever, and the ids of the
+ * to-dos that are still open.
+ */
+export async function doneTodos(
+  owner: string,
+  since: number | null,
+  signal: AbortSignal,
+) {
+  const me = userSchema.parse(await call(owner, "GET", "/user"));
+  const projects = new Map(
+    (await todoProjects(owner)).map(({ id, name }) => [id, name]),
+  );
+  const now = Date.now();
+  const done = new Map<string, DoneTodo>();
+  for (
+    let from = since ?? Date.parse(me.joined_at);
+    from < now;
+    from += DONE_WINDOW
+  ) {
+    const params = new URLSearchParams({
+      since: new Date(from).toISOString(),
+      until: new Date(Math.min(from + DONE_WINDOW, now)).toISOString(),
+      limit: "200",
+    });
+    let cursor: string | null | undefined;
+    do {
+      signal.throwIfAborted();
+      const page = donePageSchema.parse(
+        await call(
+          owner,
+          "GET",
+          `/tasks/completed/by_completion_date?${params}`,
+        ),
+      );
+      for (const item of page.items) {
+        const todo = doneSchema.parse(item);
+        // Shared projects also hold what other people finished.
+        if ((todo.completed_by_uid ?? me.id) === me.id) done.set(todo.id, todo);
+      }
+      cursor = page.next_cursor;
+      if (cursor) params.set("cursor", cursor);
+    } while (cursor);
+  }
+
+  const open = new Set<string>();
+  const params = new URLSearchParams({ limit: "200" });
+  let cursor: string | null | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = pageSchema.parse(await call(owner, "GET", `/tasks?${params}`));
+    for (const task of page.results) open.add(taskSchema.parse(task).id);
+    cursor = page.next_cursor;
+    if (cursor) params.set("cursor", cursor);
+  } while (cursor);
+
+  return {
+    items: [...done.values()].flatMap(
+      (todo) => doneItem(todo, projects.get(todo.project_id ?? "")) ?? [],
+    ),
+    open,
   };
 }
 

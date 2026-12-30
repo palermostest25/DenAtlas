@@ -18,6 +18,7 @@ import {
 import { extractJsonObject } from "./atlasIngest";
 import { complete, route, sensitive } from "./atlasModels";
 import type { Options, Target } from "./atlasModels";
+import { DONE_TODOS } from "./atlasTodoist";
 
 type Connection = Pick<Database.Database, "prepare" | "exec">;
 
@@ -255,6 +256,15 @@ export async function organiseBatch(
     }
     saveStructure(db, owner, p.evidenceId, {
       ...match,
+      // Certain, whatever the model made of it. First, so the limit on facts
+      // can't drop them.
+      ...(record.source === DONE_TODOS && {
+        kind: "task",
+        facts: Object.assign({ status: "", completed: "" }, match.facts, {
+          status: "done",
+          completed: record.createdAt.slice(0, 10),
+        }),
+      }),
       status: "indexed",
       aiModel: result.model,
     });

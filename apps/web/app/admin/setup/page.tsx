@@ -539,7 +539,7 @@ export default function Setup() {
                           >
                             {t("atlas.save_config")}
                           </Button>
-                          {saved && name !== "todoist" && (
+                          {saved && (
                             <Button
                               disabled={busy}
                               variant="outline"

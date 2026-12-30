@@ -43,7 +43,7 @@
     "todo_not_found": "No matching to-dos in Todoist.",
     "todo_add": "Add to Todoist",
     "todo_add_error": "Couldn’t add that to Todoist. Try again.",
-    "todoist_help": "DenAtlas looks at your to-dos when you ask, and adds or ticks them off when you say so. Connected apps such as Claude can too. To-dos stay in Todoist and aren’t copied here.",
+    "todoist_help": "DenAtlas looks at your to-dos when you ask, and adds or ticks them off when you say so. Connected apps such as Claude can too. What you’ve ticked off is saved here as context, apart from anything that mentions a password. Open to-dos stay in Todoist.",
     "todoist_connect": "Connect Todoist",
     "todoist_reconnect": "Connect again",
     "todoist_token": "Or paste an API token",

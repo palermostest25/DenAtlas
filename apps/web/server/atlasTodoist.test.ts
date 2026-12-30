@@ -4,12 +4,17 @@ import { join } from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { capture } from "@karakeep/db/atlas";
+import {
+  capture,
+  queryDatabase,
+  saveStructure,
+  unindexedEvidence,
+} from "@karakeep/db/atlas";
 import { getInMemoryDB } from "@karakeep/db/drizzle";
 import { users } from "@karakeep/db/schema";
 import type { AuthedContext } from "@karakeep/trpc";
 
-import { options } from "./atlasModels";
+import { modelConfig, options } from "./atlasModels";
 
 const BASE_URL = "https://atlas.test";
 const CONNECT = `${BASE_URL}/api/atlas/todoist`;
@@ -23,6 +28,8 @@ interface Task {
   priority?: number;
   due?: { date: string; string: string } | null;
   added_at?: string;
+  completed_at?: string;
+  completed_by_uid?: string;
 }
 
 /** Stands in for Todoist, down to refresh tokens that only work once. */
@@ -38,6 +45,8 @@ function fakeTodoist() {
       },
       { id: "t3", content: "Call dentist back" },
     ] as Task[],
+    done: [] as Task[],
+    windows: [] as number[],
     closed: [] as string[],
     access: "",
     refresh: "",
@@ -81,6 +90,22 @@ function fakeTodoist() {
     const path = url.pathname.replace("/api/v1", "");
     if (path === "/projects")
       return Response.json({ results: [{ id: "p1", name: "Films" }] });
+    if (path === "/user")
+      return Response.json({ id: "u1", joined_at: "2026-01-02T03:04:05.678Z" });
+    if (path === "/tasks/completed/by_completion_date") {
+      const at = (name: string) => Date.parse(url.searchParams.get(name)!);
+      state.windows.push((at("until") - at("since")) / (24 * 3600_000));
+      const found = state.done.filter((task) => {
+        const completed = Date.parse(task.completed_at!);
+        return completed >= at("since") && completed < at("until");
+      });
+      // One at a time, so every page has to be asked for.
+      const start = Number(url.searchParams.get("cursor") ?? 0);
+      return Response.json({
+        items: found.slice(start, start + 1),
+        next_cursor: start + 1 < found.length ? String(start + 1) : null,
+      });
+    }
     if (path === "/tasks/filter") {
       const query = url.searchParams.get("query")!;
       if (query === "nonsense(") return Response.json({}, { status: 400 });
@@ -313,19 +338,165 @@ describe("connecting", () => {
     expect(refused.body.error).toContain("Full access");
   });
 
-  test("isn't copied into the atlas by a sync", async () => {
-    await env.connect();
-    const { importSingleSource, syncAllSources } = await import("./atlasSync");
-    await expect(
-      importSingleSource(
+  describe("a sync", () => {
+    const day = (days: number) =>
+      new Date(Date.now() - days * 24 * 3600_000).toISOString();
+    const saved = () =>
+      queryDatabase(env.db.$client, env.owner, { limit: 100, sort: "newest" })
+        .records;
+    async function sync() {
+      const { syncAllSources } = await import("./atlasSync");
+      const { results } = await syncAllSources(env.db.$client, env.owner);
+      return results.find((result) => result.name === "todoist");
+    }
+
+    beforeEach(() => env.connect());
+
+    test("saves everything ever ticked off, but no open to-dos", async () => {
+      env.todoist.done = [
+        {
+          id: "d1",
+          content: "Evaluate Gitea",
+          description:
+            "Compare backups.\n[Gitea](https://about.gitea.com/)\nTodo: runners",
+          labels: ["git"],
+          project_id: "p1",
+          completed_at: day(1),
+        },
+        {
+          id: "d2",
+          content: "Remind me about [Dockhand](https://dockhand.pro/)",
+          completed_at: day(200),
+        },
+        {
+          id: "d3",
+          content: `Read https://news.example/${"x".repeat(200)}`,
+          completed_at: day(2),
+        },
+      ];
+      expect(await sync()).toMatchObject({ status: "ok", total: 3, added: 3 });
+      const [gitea, read, dockhand] = saved();
+      expect(saved()).toHaveLength(3);
+      expect(gitea).toMatchObject({
+        title: "Evaluate Gitea",
+        url: "https://app.todoist.com/app/task/d1",
+        source: "todoist:primary",
+        createdAt: day(1).slice(0, 10) + gitea.createdAt.slice(10),
+      });
+      expect(gitea.text).toContain("ticked off in Todoist on");
+      expect(gitea.text).toContain("Gitea about.gitea.com/");
+      expect(gitea.text).toContain("Todo: runners");
+      expect(gitea.text).toContain("Project: Films");
+      expect(gitea.text).toContain("Labels: git");
+      expect(read.title).toBe("Read news.example");
+      expect(dockhand.title).toBe("Remind me about Dockhand");
+      expect(dockhand.text).toContain("dockhand.pro/");
+
+      expect(await sync()).toMatchObject({ added: 0, updated: 0 });
+      // Todoist refuses more than three months at once.
+      expect(env.todoist.windows.every((days) => days <= 92)).toBe(true);
+    });
+
+    test("leaves out passwords and what other people finished", async () => {
+      const completed_at = day(1);
+      env.todoist.done = [
+        {
+          id: "d1",
+          content: "hunter2",
+          description: "The password is saved in the title.",
+          completed_at,
+        },
+        {
+          id: "d2",
+          content: "Open https://me:hunter2@nas.example",
+          completed_at,
+        },
+        {
+          id: "d3",
+          content: "Someone else's",
+          completed_by_uid: "u2",
+          completed_at,
+        },
+        { id: "d4", content: "Mine", completed_by_uid: "u1", completed_at },
+      ];
+      await sync();
+      expect(saved().map((item) => item.title)).toEqual(["Mine"]);
+    });
+
+    test("removes one that was put back, unless the owner edited it", async () => {
+      env.todoist.done = ["d1", "d2", "d3"].map((id) => ({
+        id,
+        content: `Task ${id}`,
+        completed_at: day(1),
+      }));
+      await sync();
+      const edited = saved().find((item) => item.title === "Task d2")!;
+      saveStructure(env.db.$client, env.owner, edited.evidenceId!, {
+        title: "My words",
+        status: "edited",
+      });
+      // d3 was deleted from Todoist, but it was still done.
+      env.todoist.tasks.push(...env.todoist.done.slice(0, 2));
+      env.todoist.done = [];
+      expect(await sync()).toMatchObject({ added: 0, updated: 1 });
+      expect(
+        saved()
+          .map((item) => item.title)
+          .sort(),
+      ).toEqual(["My words", "Task d3"]);
+    });
+
+    test("keeps them marked as done, whatever the AI says", async () => {
+      env.todoist.done = [
+        { id: "d1", content: "Evaluate Gitea", completed_at: day(1) },
+      ];
+      await sync();
+      const { organiseBatch } = await import("./atlasLibrarian");
+      env.model.mockReturnValue(
+        JSON.stringify({
+          items: [
+            {
+              index: 0,
+              kind: "tool",
+              title: "Gitea",
+              facts: { status: "active", category: "git" },
+            },
+          ],
+        }),
+      );
+      await organiseBatch(
         env.db.$client,
         env.owner,
-        "todoist",
+        unindexedEvidence(env.db.$client, env.owner, 10, false),
+        [
+          modelConfig({
+            origin: "https://model.example/v1",
+            detail: "fixture",
+            key: "model-key",
+          })!,
+        ],
+        options.parse({}),
+        [],
         new AbortController().signal,
-      ),
-    ).rejects.toThrow();
-    const { results } = await syncAllSources(env.db.$client, env.owner);
-    expect(results.map((result) => result.name)).not.toContain("todoist");
+        {
+          indexed: 0,
+          reused: 0,
+          local: 0,
+          failed: 0,
+          processed: 0,
+          model: null,
+        },
+      );
+      expect(saved()[0]).toMatchObject({
+        title: "Gitea",
+        kind: "task",
+        facts: {
+          status: "done",
+          completed: day(1).slice(0, 10),
+          category: "git",
+        },
+      });
+    });
   });
 });
 

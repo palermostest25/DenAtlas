@@ -49,7 +49,7 @@ const TODO_PROMPT =
   "add: they tell you to add, remind, or put something down to do, watch, read or buy; text is the task as a short instruction, keeping any link. " +
   "complete: they say something is done or ask to tick it off; text is the few words that identify the task. " +
   "find: they ask what is on the list, due, planned, or still to do, watch or read; filter is a Todoist filter such as today | overdue, 7 days, p1, no date, search: watch | search: video, or empty for everything. " +
-  "due is a date in plain English such as tomorrow or every monday, and project a project name, each only if they gave one. Otherwise, including when they ask about something they saved, leave todo out.";
+  "due is a date in plain English such as tomorrow or every monday, and project a project name, each only if they gave one. Otherwise, including when they ask about something they saved or what they already did, finished or ticked off, leave todo out. Finished to-dos are records in the knowledge base with source todoist:primary.";
 
 const queryPlanSchema = z.object({
   terms: z.array(z.string().trim().min(1).max(40)).max(8).default([]),

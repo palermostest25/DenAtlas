@@ -173,6 +173,7 @@ const IMPORTABLE = [
   "network",
   "paperless",
   "homeassistant",
+  "todoist",
   "json",
 ];
 
