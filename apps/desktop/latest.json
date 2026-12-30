@@ -1,0 +1,26 @@
+{
+  "version": "1.4.0",
+  "pub_date": "2026-12-30T08:25:28.971Z",
+  "platforms": {
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaXpySEx1anI3TjdYNFlKQTZYeHUwbkp6RjA3Z2dTT0JRNG42WThNWExWWlRMV284YzV4TFZQQmU1RGkzRk4zWS9lM3FPdkF0QmpIdGNvcWxxS3lxWkNZRnh4d1B3S3djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE3MjU0CWZpbGU6RGVuQXRsYXNfMS40LjBfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjoxLjQuMAo5UFYyZU5URUxESDdzQ0JaaE96b1FNVVk1dTE4T0o5NFVvcjRTYVhnWEdnbDhNYXlhLzJKZDdmMFRtenU4QUljajNZcSt2MkpFK1Y0TjVWNXoxNUNEUT09Cg==",
+      "url": "https://github.com/palermostest25/DenAtlas/releases/download/v1.4.0/DenAtlas-linux.AppImage"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaXpySEx1anI3TjdHTzRtTTZiR2hycWRFVFdzbVpvZVQxcVBKUzZtZ0ZkMm5oS2wveDhUNzNZRE03S0svY3lTdkRVVjNldWU4cmRmRVp6T2d5c3NpdmdXKzFrV29VaUEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE3MjU0CWZpbGU6RGVuQXRsYXNfMS40LjBfYW1kNjQuZGViCXZlcnNpb246MS40LjAKdFdrR2lwN1dGYmU5eGRFUE0rOFQ3Rndwc1hDaGR1VS9qSVExTDd2VFRFcnAxdjkvMDduMEdxREtHN1ppb0pYU3RLRnozQmV6dEFQZnRIMXRTWjl5RFE9PQo=",
+      "url": "https://github.com/palermostest25/DenAtlas/releases/download/v1.4.0/DenAtlas-linux.deb"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaXpySEx1anI3TjZqYlhwUXBHY1hJUG90aVpvVHNwTDJ5aGV1VENlSlFETExrZ1IrdlNvNWluMGYzV0ovNi9tV2JRZFI5UUdZYm1jNHNXbitNbi9XNnNSRFU5UThPQVE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE3MjUwCWZpbGU6RGVuQXRsYXNfMS40LjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNC4wCjJ0QTZyczFpVnFVUkx6RU4yZml4MVRmVjJaOC9kSnRyY200Z2VMRGRqWi8rZVN6WFRuRnlkcjU3WkdRM0ZzelVteW9VY1V4Q2FqSjJ4c05CejV0WkNRPT0K",
+      "url": "https://github.com/palermostest25/DenAtlas/releases/download/v1.4.0/DenAtlas-windows-setup.exe"
+    },
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaXpySEx1anI3TjF2MFJ4YXVxR1FDYllBY1JoZFZBYWNBQmFMNmxwc0RaUjMyMHdUdExETWVnWXp4aTVZd01kWnpxSkE1RmZ0aW1oRElpazFPOVlqOVFiWW5tbENHSGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE4Mjc3CWZpbGU6RGVuQXRsYXMuYXBwLnRhci5negl2ZXJzaW9uOjEuNC4wCm5iek9sc1h0QTFJcW80anVKSldIUzNGVzNkNW5tS3VET0ZHTE5Id3hoVkYrMENiWGtFT1R0bVliYmRKZmdMTnFoek9RbWlBeUlCSHN5VGRIOGF1TkR3PT0K",
+      "url": "https://github.com/palermostest25/DenAtlas/releases/download/v1.4.0/DenAtlas-mac-update.tar.gz"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRaXpySEx1anI3TjF2MFJ4YXVxR1FDYllBY1JoZFZBYWNBQmFMNmxwc0RaUjMyMHdUdExETWVnWXp4aTVZd01kWnpxSkE1RmZ0aW1oRElpazFPOVlqOVFiWW5tbENHSGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NjE4Mjc3CWZpbGU6RGVuQXRsYXMuYXBwLnRhci5negl2ZXJzaW9uOjEuNC4wCm5iek9sc1h0QTFJcW80anVKSldIUzNGVzNkNW5tS3VET0ZHTE5Id3hoVkYrMENiWGtFT1R0bVliYmRKZmdMTnFoek9RbWlBeUlCSHN5VGRIOGF1TkR3PT0K",
+      "url": "https://github.com/palermostest25/DenAtlas/releases/download/v1.4.0/DenAtlas-mac-update.tar.gz"
+    }
+  }
+}
