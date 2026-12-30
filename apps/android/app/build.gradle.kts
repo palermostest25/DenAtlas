@@ -12,8 +12,8 @@ android {
         applicationId = "dev.denatlas.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.0.0"
+        versionCode = 10
+        versionName = "1.2.0"
     }
 
     buildTypes {
