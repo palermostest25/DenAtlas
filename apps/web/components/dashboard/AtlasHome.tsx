@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -628,7 +629,9 @@ export default function AtlasHome({
   const { t } = useTranslation();
   const client = useQueryClient();
   const search = useRef<HTMLInputElement>(null);
-  const [term, setTerm] = useState("");
+  // Only fills in the box. A link must not be able to ask for anything itself.
+  const linked = useSearchParams().get("q")?.trim().slice(0, 512) ?? "";
+  const [term, setTerm] = useState(linked);
   const [source, setSource] = useState("");
   const [kind, setKind] = useState("");
   const [tag, setTag] = useState("");
@@ -639,7 +642,7 @@ export default function AtlasHome({
   const [sort, setSort] = useState("relevance");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [editingTableId, setEditingTableId] = useState<number | null>(null);
-  const [limit, setLimit] = useState(8);
+  const [limit, setLimit] = useState(linked ? 20 : 8);
   const [moreFilters, setMoreFilters] = useState(false);
   const [organizingId, setOrganizingId] = useState<number | null>(null);
   const [dbNotice, setDbNotice] = useState("");

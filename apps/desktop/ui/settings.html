@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DenAtlas settings</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="settings.js" defer></script>
+  </head>
+  <body class="settings">
+    <main>
+      <h1>Settings</h1>
+      <section>
+        <h2>Quick search shortcut</h2>
+        <div class="row">
+          <button
+            id="hotkey"
+            class="button keys"
+            aria-describedby="hotkey-help"
+          ></button>
+          <button id="hotkey-clear" class="button">Turn off</button>
+        </div>
+        <p id="hotkey-help" class="muted" role="status"></p>
+      </section>
+      <section>
+        <label class="check">
+          <input id="autostart" type="checkbox" />
+          <div>
+            <b>Start with this computer</b>
+            <p class="muted">
+              It waits in the tray, so quick search is always there.
+            </p>
+          </div>
+        </label>
+      </section>
+      <section id="kept" hidden>
+        <h2>Waiting to be saved</h2>
+        <p class="muted">
+          These are only on this computer until your server confirms them.
+        </p>
+        <ul id="waiting" class="waiting"></ul>
+        <button id="retry" class="button">Try again now</button>
+      </section>
+      <section>
+        <h2>Server</h2>
+        <div class="row">
+          <span id="server"></span>
+          <button id="leave" class="button">Use another server</button>
+        </div>
+      </section>
+      <section>
+        <h2>Version</h2>
+        <div class="row">
+          <span id="version" role="status"></span>
+          <button id="update" class="button"></button>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

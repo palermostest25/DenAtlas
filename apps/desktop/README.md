@@ -1,22 +1,38 @@
-# DenAtlas desktop — developer preview
+# DenAtlas for desktop
 
-Standalone Python/Tk client, not a browser shortcut or Tauri bundle. Requires Python 3.11+ with Tk, a desktop session, and an unlocked OS credential store. On Debian install `python3-venv python3-tk` and a Secret Service provider such as GNOME Keyring. On Windows and macOS use Python with Tk and the built-in Credential Manager or Keychain.
+A [Tauri 2](https://v2.tauri.app) app for Windows, macOS and Linux.
 
-From this directory:
+- **The main window is your server's web app**, so it always has every feature your server has.
+- **Quick search** opens over any app with `Ctrl+Shift+Space` (`⌘⇧Space` on a Mac). Search, ask, save a link or a note, or add a to-do without leaving what you're doing.
+- **Saving works offline.** It's written to this computer first and sent when the server confirms it. What's still waiting is listed in Settings.
+- It starts with the computer, waits in the tray, and updates itself while nothing is open.
+
+## How it works
+
+| File | What it does |
+| --- | --- |
+| `src/main.rs` | Windows, tray, shortcut and the commands the pages can call |
+| `src/server.rs` | Requests to the server, and what's waiting to be saved |
+| `src/settings.rs` | What it remembers: the server's address and the shortcut |
+| `src/updates.rs` | Signed updates from the GitHub releases |
+| `ui/` | The first page, quick search and settings, without a build step |
+
+The sign-in stays in the main window's web view. Quick search borrows its cookies for each request, so there's no second password or key to store. `capabilities/` lists which window can call which command. The server's pages can call none.
+
+The address must use `https://`, except on your home network. A self-signed certificate has to be trusted by the computer first.
+
+On Linux with Wayland, apps can't register shortcuts. Add one in your desktop's keyboard settings that runs `denatlas --quick`.
+
+## Building
+
+Needs Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m unittest -v
-.venv/bin/python main.py
+cargo test
+cargo run
+npx @tauri-apps/cli@2.13.1 build
 ```
 
-On Windows use `py -3 -m venv .venv` and `.venv\Scripts\python.exe` instead of `.venv/bin/python`.
+`.github/workflows/desktop.yml` builds all three systems. For a release, download its artifacts and run `node release.mjs <artifacts> <output>`. It names the files and writes `latest.json`, which installed apps read from `main`. Commit that after the release's files are up. The update signing key is in the repository's secrets, and installed apps only accept updates signed with it.
 
-Enter your trusted HTTPS origin and a dedicated server-generated API key. Connect checks `GET /api/atlas?q=` before saving both values in the OS credential store. No plaintext credential fallback, redirects, HTTP or self-signed certificate bypass. Sign out removes the local credential and quits; revoke the key separately on the server.
-
-- Ctrl+N focuses capture, Ctrl+Enter submits, Ctrl+F focuses search. Use Command on macOS. Import text inserts a UTF-8 note for review; it does not upload the file.
-- Press Enter in search to recall records, select one for details and open its HTTP(S) source in the default browser. Tray quick capture restores the minimized window where supported. Closing exits.
-- Captures are encrypted under `~/.denatlas` before submission. Retry pending explicitly after reconnecting. The same request UUID is reused until a receipt arrives. A failed item stops that batch. **Sync before changing or revoking the API key**: recovery requires the original server origin and exact key. Unsaved editor drafts are not queued.
-
-Linux Xvfb smoke-tested with synthetic search and capture responses and a mock keyring. No live server, OS keyring, tray host, macOS or Windows runtime verification yet. See the [binary installation guide](../../docs/clients.md). No OIDC, global shortcuts, deep links, assistant, record editing, automatic updates or full theme parity yet.
+The installers aren't signed with a paid Windows or Apple certificate, so both systems ask for confirmation the first time.

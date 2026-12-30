@@ -26,6 +26,10 @@ workflows:
         - 'actions/checkout@v4.3.1'
         - 'actions/setup-node@v4.4.0'
         - 'pnpm/action-setup@v6.0.8'
+    '.github/workflows/desktop.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v4.3.1'
+        - 'actions/upload-artifact@v4.6.2'
     '.github/workflows/docker.yml':
         - 'actions/checkout@v4.3.1'
         - 'docker/bake-action@v6.9.0'

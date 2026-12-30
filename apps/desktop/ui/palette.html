@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DenAtlas quick search</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="palette.js" defer></script>
+  </head>
+  <body class="palette">
+    <main>
+      <div class="ask">
+        <img src="logo.png" alt="" />
+        <input
+          id="words"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="list"
+          aria-label="Search, ask or save"
+          placeholder="Search, ask or save…"
+          maxlength="20000"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div
+          id="busy"
+          class="spin"
+          role="img"
+          aria-label="Working"
+          hidden
+        ></div>
+      </div>
+      <div id="note" class="note" role="status" hidden><p id="answer"></p></div>
+      <ul id="list" class="list" role="listbox" aria-label="Results"></ul>
+      <div class="foot">
+        <div id="hints"></div>
+        <button id="waiting" hidden></button>
+      </div>
+    </main>
+  </body>
+</html>

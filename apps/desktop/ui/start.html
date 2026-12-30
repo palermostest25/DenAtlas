@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>DenAtlas</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="start.js" defer></script>
+  </head>
+  <body class="start">
+    <main>
+      <img src="logo.png" alt="" />
+      <h1 id="heading">Opening DenAtlas…</h1>
+      <p id="problem" class="muted" role="status"></p>
+      <form id="form" hidden>
+        <label>
+          <span>Your server’s address</span>
+          <input
+            id="address"
+            class="field"
+            placeholder="atlas.example.com"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          />
+        </label>
+        <label class="check">
+          <input id="autostart" type="checkbox" checked />
+          <div>Start with this computer, so quick search is always there</div>
+        </label>
+        <button id="connect" class="button main">Connect</button>
+      </form>
+      <div id="again" class="row" hidden>
+        <button id="retry" class="button main">Try again</button>
+        <button id="other" class="button">Use another server</button>
+      </div>
+    </main>
+  </body>
+</html>

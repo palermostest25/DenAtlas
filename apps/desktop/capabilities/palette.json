@@ -1,0 +1,19 @@
+{
+  "identifier": "palette",
+  "description": "Quick search",
+  "windows": ["palette"],
+  "permissions": [
+    "core:event:default",
+    "allow-search",
+    "allow-ask",
+    "allow-save",
+    "allow-add-todo",
+    "allow-about",
+    "allow-copied",
+    "allow-open-link",
+    "allow-open-atlas",
+    "allow-open-settings",
+    "allow-resize",
+    "allow-close"
+  ]
+}

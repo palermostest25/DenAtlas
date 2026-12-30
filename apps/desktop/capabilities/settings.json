@@ -1,0 +1,16 @@
+{
+  "identifier": "settings",
+  "description": "Settings",
+  "windows": ["settings"],
+  "permissions": [
+    "core:event:default",
+    "allow-read-settings",
+    "allow-change-settings",
+    "allow-waiting",
+    "allow-retry",
+    "allow-discard",
+    "allow-check-update",
+    "allow-install-update",
+    "allow-leave"
+  ]
+}

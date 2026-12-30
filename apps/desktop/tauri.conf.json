@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DenAtlas",
+  "identifier": "dev.denatlas.desktop",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "appimage", "deb", "dmg", "nsis"],
+    "createUpdaterArtifacts": true,
+    "category": "Productivity",
+    "shortDescription": "Your DenAtlas, a shortcut away",
+    "homepage": "https://github.com/palermostest25/DenAtlas",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": { "minimumSystemVersion": "11.0", "signingIdentity": "-" },
+    "windows": { "nsis": { "installMode": "currentUser" }, "webviewInstallMode": { "type": "downloadBootstrapper" } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM3RkIzQUJBQ0JCMUNFMjIKUldRaXpySEx1anI3Tis3RXB1LzRxK0NBV1NVd3NMUHBzSDVLQ2YwYnVpUkpYQmV4VWhVYi9lclgK",
+      "endpoints": ["https://raw.githubusercontent.com/palermostest25/DenAtlas/main/apps/desktop/latest.json"],
+      "windows": { "installMode": "quiet" }
+    }
+  }
+}

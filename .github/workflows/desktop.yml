@@ -1,0 +1,76 @@
+name: DenAtlas desktop
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest one with the needed WebKit, so it runs on more systems.
+          - os: ubuntu-22.04
+            bundles: appimage,deb
+          - os: windows-2025
+            bundles: nsis
+          - os: macos-15
+            bundles: app,dmg
+            target: universal-apple-darwin
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/target
+          key: desktop-${{ matrix.os }}-${{ hashFiles('apps/desktop/Cargo.lock') }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test --locked
+      - name: Build and sign the update files
+        run: npx -y @tauri-apps/cli@2.13.1 build --ci --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) }} -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Collect the files
+        run: |
+          mkdir out
+          find target -path '*/release/bundle/*' -type f \
+            \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
+            -exec cp {} out/ \;
+          ls -la out
+      # There's no Mac to try it on by hand, so it has to open here.
+      - name: Open it once
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict target/universal-apple-darwin/release/bundle/macos/DenAtlas.app
+          open target/universal-apple-darwin/release/bundle/macos/DenAtlas.app
+          sleep 15
+          screencapture -x "$RUNNER_TEMP/opened.png" || true
+          pgrep -x denatlas
+      - uses: actions/upload-artifact@v4.6.2
+        if: always() && runner.os == 'macOS'
+        with:
+          name: mac-screenshot
+          path: ${{ runner.temp }}/opened.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: denatlas-desktop-${{ matrix.os }}
+          path: apps/desktop/out/
+          if-no-files-found: error

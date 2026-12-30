@@ -181,9 +181,8 @@ jobs:
           python3 -B tools/files/test_index.py
           python3 -m venv "$RUNNER_TEMP/atlas"
           source "$RUNNER_TEMP/atlas/bin/activate"
-          pip install -r apps/desktop/requirements.txt
+          pip install cryptography==51.0.1
           (cd deploy && python -B -m unittest)
-          (cd apps/desktop && python -B -m unittest)
 
       # Vitest starts the slowest test files first when it has their timings
       # from earlier runs, and the largest files first otherwise. Each run

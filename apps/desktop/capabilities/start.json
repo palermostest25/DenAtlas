@@ -1,0 +1,6 @@
+{
+  "identifier": "start",
+  "description": "The page shown before a server is open",
+  "windows": ["main"],
+  "permissions": ["core:event:default", "allow-start", "allow-connect"]
+}
