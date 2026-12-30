@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "12"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
     GENERATE_INFOPLIST_FILE: NO
@@ -44,6 +44,8 @@ targets:
       - path: Sources/Models.swift
       - path: Sources/KeychainStore.swift
       - path: Sources/AtlasClient.swift
+      - path: Sources/Outbox.swift
+      - path: Sources/Capture.swift
     settings:
       base:
         INFOPLIST_FILE: ShareExtension/Info.plist
@@ -53,3 +55,26 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         DEVELOPMENT_TEAM: ""
         CODE_SIGN_STYLE: Manual
+  DenAtlasUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes:
+          - server.py
+    dependencies:
+      - target: DenAtlas
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.denatlas.ios.uitests
+        CODE_SIGN_STYLE: Manual
+schemes:
+  DenAtlas:
+    build:
+      targets:
+        DenAtlas: all
+        DenAtlasUITests: [test]
+    test:
+      targets:
+        - DenAtlasUITests

@@ -38,112 +38,50 @@ private struct ShareExtensionRootView: View {
     let onDismiss: () -> Void
     let onCancel: () -> Void
 
-    @State private var sharedText = ""
-    @State private var why = ""
-    @State private var loadingAttachment = true
-    @State private var saving = false
-    @State private var saved = false
-    @State private var errorMessage: String?
-    @State private var hasConfig = false
+    @State private var draft = CaptureDraft()
+    @State private var client = KeychainStore.load().map(AtlasClient.init)
+    @State private var loading = true
+    @State private var busy = false
+    @State private var todos = false
+    @State private var saved: String?
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
             Form {
-                if saved {
-                    Section {
-                        HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(.green)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Saved to DenAtlas")
-                                    .font(.headline)
-                                Text("AI is indexing and tagging this item.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                    }
+                if let saved {
+                    Label(saved, systemImage: "checkmark.circle.fill").font(.headline)
+                } else if loading {
+                    ProgressView().frame(maxWidth: .infinity)
                 } else {
-                    Section("Shared Item") {
-                        if loadingAttachment {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                Text("Reading page from Safari…")
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else {
-                            TextField("URL or note", text: $sharedText, axis: .vertical)
-                                .lineLimit(3...6)
-                        }
-                    }
-
-                    Section("Context (Optional)") {
-                        TextField("Why are you saving this?", text: $why)
-                    }
-
-                    if !hasConfig && !loadingAttachment {
+                    if client == nil {
                         Section {
-                            Text("Open DenAtlas once to sign in, or hand this link off to the app.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                            Button {
-                                openInMainApp()
-                            } label: {
-                                Label("Open in DenAtlas App", systemImage: "arrow.up.forward.app")
-                            }
+                            Button("Sign in to DenAtlas first", systemImage: "arrow.up.forward.app", action: openInMainApp)
                         }
                     }
-
-                    if let errorMessage {
-                        Section {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                        }
-                    }
+                    CaptureForm(draft: $draft, todos: todos, problem: problem)
                 }
             }
-            .navigationTitle("Save to DenAtlas")
+            .navigationTitle(draft.todo ? "Add to-do" : "Save to DenAtlas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { onCancel() }
-                        .disabled(saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if saved {
-                        Button("Done") { onDismiss() }
-                    } else {
-                        Button {
-                            Task { await saveItem() }
-                        } label: {
-                            if saving {
-                                ProgressView()
-                            } else {
-                                Text("Save")
-                                    .fontWeight(.semibold)
-                            }
-                        }
-                        .disabled(
-                            loadingAttachment ||
-                            saving ||
-                            !hasConfig ||
-                            sharedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        )
+                if saved == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel).disabled(busy) }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(draft.todo ? "Add" : "Save") { Task { await save() } }
+                            .disabled(loading || busy || client == nil || draft.text.isBlank)
                     }
                 }
             }
         }
         .task {
-            hasConfig = KeychainStore.load() != nil
             await extractSharedContent()
+            todos = (try? await client?.hasTodos()) ?? false
         }
     }
 
     private func extractSharedContent() async {
-        defer { loadingAttachment = false }
+        defer { loading = false }
         guard let items = extensionContext?.inputItems as? [NSExtensionItem] else { return }
 
         var pageTitle = ""
@@ -174,14 +112,14 @@ private struct ShareExtensionRootView: View {
 
         if let url = foundURL {
             if !pageTitle.isEmpty && !pageTitle.contains(url.absoluteString) {
-                sharedText = "\(pageTitle)\n\(url.absoluteString)"
+                draft.text = "\(pageTitle)\n\(url.absoluteString)"
             } else {
-                sharedText = url.absoluteString
+                draft.text = url.absoluteString
             }
         } else if !foundText.isEmpty {
-            sharedText = foundText
+            draft.text = foundText
         } else if !pageTitle.isEmpty {
-            sharedText = pageTitle
+            draft.text = pageTitle
         }
     }
 
@@ -215,25 +153,19 @@ private struct ShareExtensionRootView: View {
         }
     }
 
-    private func saveItem() async {
-        guard let cfg = KeychainStore.load() else {
-            hasConfig = false
-            return
-        }
-        saving = true
-        errorMessage = nil
-        defer { saving = false }
-        let client = AtlasClient(config: cfg)
+    private func save() async {
+        guard let client else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
         do {
-            if cfg.authMode == .password {
-                try await client.signIn()
-            }
-            _ = try await client.capture(text: sharedText, why: why)
-            saved = true
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            let result = try await draft.save(with: client)
+            saved = result.text
+            // Long enough to read that it's only on the phone so far.
+            try? await Task.sleep(for: .seconds(result.receipt == nil && !draft.todo ? 2.5 : 0.8))
             onDismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            problem = error.localizedDescription
         }
     }
 
@@ -242,8 +174,8 @@ private struct ShareExtensionRootView: View {
         comps.scheme = "denatlas"
         comps.host = "capture"
         comps.queryItems = [
-            URLQueryItem(name: "text", value: sharedText),
-            URLQueryItem(name: "why", value: why),
+            URLQueryItem(name: "text", value: draft.text),
+            URLQueryItem(name: "why", value: draft.why),
         ]
         guard let url = comps.url else { return }
         extensionContext?.open(url) { _ in

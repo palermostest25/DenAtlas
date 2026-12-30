@@ -1,108 +1,85 @@
 import SwiftUI
 
 struct ConnectView: View {
-    @EnvironmentObject private var state: AppState
-    @State private var address = "https://192.168.1.10:8443"
-    @State private var authMode: AuthMode = .password
+    @Environment(AppState.self) private var state
+    @State private var address = ""
     @State private var email = ""
     @State private var secret = ""
-    @State private var allowSelfSignedLan = true
+    @State private var withKey = false
+    @State private var trustHome = true
     @State private var busy = false
-    @State private var errorMessage: String?
+    @State private var problem: String?
+
+    private var ready: Bool { !busy && !address.isBlank && !secret.isBlank && (withKey || !email.isBlank) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 10) {
-                            Image(systemName: "compass.drawing")
-                                .font(.title2)
-                                .foregroundStyle(.tint)
-                            Text("DenAtlas")
-                                .font(.title2.bold())
-                        }
-                        Text("Connect to your self-hosted DenAtlas server to search, ask AI, and open homelab services.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
-                }
-
-                Section("Server") {
-                    TextField("https://192.168.1.10:8443", text: $address)
+                    TextField("atlas.example.com", text: $address)
                         .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Toggle("Allow self-signed LAN HTTPS", isOn: $allowSelfSignedLan)
+                        .textContentType(.URL)
+                        .accessibilityIdentifier("address")
+                } header: {
+                    Text("Server address")
+                } footer: {
+                    Text("Sign in with the same details as on the web.")
                 }
-
-                Section("Account") {
-                    Picker("Sign in with", selection: $authMode) {
-                        ForEach(AuthMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    if authMode == .password {
+                Section(withKey ? "API key" : "Account") {
+                    if !withKey {
                         TextField("Email", text: $email)
                             .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Password", text: $secret)
-                    } else {
-                        SecureField("API Key", text: $secret)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                            .textContentType(.username)
+                            .accessibilityIdentifier("email")
                     }
+                    SecureField(withKey ? "API key" : "Password", text: $secret)
+                        .textContentType(withKey ? nil : .password)
+                        .submitLabel(.go)
+                        .onSubmit(connect)
+                        .accessibilityIdentifier("password")
+                    if let problem { Text(problem).foregroundStyle(.red) }
                 }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .foregroundStyle(.red)
-                            .font(.footnote)
-                    }
-                }
-
                 Section {
-                    Button {
-                        Task { await submit() }
-                    } label: {
+                    Button(action: connect) {
                         HStack {
-                            Spacer()
-                            if busy {
-                                ProgressView()
-                            } else {
-                                Text("Connect to DenAtlas")
-                                    .fontWeight(.semibold)
-                            }
-                            Spacer()
+                            Text("Connect").fontWeight(.semibold)
+                            if busy { ProgressView() }
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .disabled(busy || address.trimmingCharacters(in: .whitespaces).isEmpty || secret.isEmpty || (authMode == .password && email.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .disabled(!ready)
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                    Button(withKey ? "Use your email and password" : "Use an API key instead") {
+                        withKey.toggle()
+                        secret = ""
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                Section {
+                    Toggle("Trust my home network", isOn: $trustHome)
+                } footer: {
+                    Text("Accepts a self-made certificate at 192.168…, 10… and 172.16… addresses only.")
                 }
             }
-            .navigationTitle("Sign In")
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .navigationTitle("Connect to DenAtlas")
         }
     }
 
-    private func submit() async {
+    private func connect() {
+        guard ready else { return }
         busy = true
-        errorMessage = nil
-        defer { busy = false }
-        let cfg = ServerConfig(
-            address: address,
-            authMode: authMode,
-            email: email,
-            secret: secret,
-            allowSelfSignedLan: allowSelfSignedLan
-        )
-        do {
-            try await state.connect(with: cfg)
-        } catch {
-            errorMessage = error.localizedDescription
+        problem = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await state.connect(
+                    ServerConfig(address: address, authMode: withKey ? .apiKey : .password, email: email, secret: secret, allowSelfSignedLan: trustHome)
+                )
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 }

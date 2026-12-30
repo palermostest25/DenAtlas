@@ -1,135 +1,81 @@
 import SwiftUI
 
 struct OrganiseView: View {
-    @EnvironmentObject private var state: AppState
-    @Binding var showSettings: Bool
-    @State private var instructions = ""
-    @State private var saveAsDefault = true
-    @State private var includeEdited = false
+    @Environment(AppState.self) private var state
+    @Binding var settings: Bool
+    @State private var rules = ""
+    @State private var keep = true
+    @State private var edited = false
+    @State private var busy = false
+    @State private var asking = false
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
-            List {
-                if let lib = state.librarian {
-                    Section("AI Librarian Status") {
-                        let total = max(1, lib.total ?? 0)
-                        let done = lib.organised ?? 0
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(lib.running == true ? "Organising (\(lib.phase ?? "active"))…" : "Idle")
-                                    .font(.headline)
-                                Spacer()
-                                Text("\(done) / \(lib.total ?? 0)")
-                                    .font(.subheadline.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            ProgressView(value: Double(done), total: Double(total))
-                            if let model = lib.model {
-                                Text("Model: \(model)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let sync = lib.sync, let hours = sync.intervalHours, hours > 0 {
-                                Text("Auto-sync enabled every \(hours)h")
-                                    .font(.caption)
-                                    .foregroundStyle(.tint)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-
-                    Section("Actions") {
-                        Button {
-                            Task { await state.triggerLibrarian(action: "sync_all") }
-                        } label: {
-                            Label("Sync all sources now (Arcane, Proxmox, TrueNAS, LAN, GitHub)", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .disabled(state.isSyncing)
-
-                        if let unsynced = lib.unsyncedBookmarks, unsynced > 0 {
-                            Button {
-                                Task { await state.triggerLibrarian(action: "sync_bookmarks") }
-                            } label: {
-                                Label("Unify \(unsynced) imported bookmarks", systemImage: "tray.and.arrow.down")
-                            }
-                            .disabled(state.isSyncing)
-                        }
-
-                        if lib.running == true {
-                            Button(role: .destructive) {
-                                Task { await state.triggerLibrarian(action: "stop") }
-                            } label: {
-                                Label("Stop AI Librarian", systemImage: "stop.circle")
-                            }
-                        } else {
-                            Button {
-                                Task { await state.triggerLibrarian(action: "start") }
-                            } label: {
-                                Label("Organise unindexed items", systemImage: "sparkles")
-                            }
-                            .disabled(state.isSyncing)
-                        }
+            Form {
+                if let librarian = state.librarian {
+                    progress(librarian)
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                    Section { actions(librarian) }.disabled(busy)
+                    Section("Organise it your way") {
+                        TextField("How should it be organised?", text: $rules, axis: .vertical).lineLimit(3...8)
+                        Toggle("Do this for new items too", isOn: $keep)
+                        Toggle("Include items I edited", isOn: $edited)
+                        Button("Reorganise everything") { asking = true }.disabled(busy)
                     }
                 } else {
-                    Section {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                            Spacer()
-                        }
-                    }
-                }
-
-                Section("Ask AI to Organise") {
-                    TextField(
-                        "e.g. Group homelab apps by role, tag GitHub stars by language…",
-                        text: $instructions,
-                        axis: .vertical
-                    )
-                    .lineLimit(3...6)
-                    Toggle("Save as default AI rules", isOn: $saveAsDefault)
-                    Toggle("Reorganise edited items too", isOn: $includeEdited)
-
-                    Button {
-                        Task {
-                            await state.triggerLibrarian(
-                                action: "reorganize",
-                                instructions: instructions,
-                                saveInstructions: saveAsDefault,
-                                includeEdited: includeEdited
-                            )
-                        }
-                    } label: {
-                        HStack {
-                            Spacer()
-                            Label("Reorganise Library with AI", systemImage: "wand.and.stars")
-                                .fontWeight(.semibold)
-                            Spacer()
-                        }
-                    }
-                    .disabled(state.isSyncing)
-                }
-
-                if let err = state.librarianError {
-                    Section {
-                        Text(err).foregroundStyle(.red).font(.footnote)
-                    }
+                    Text("Organising is for the person who runs the server.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Organise & Sync")
-            .refreshable {
-                await state.loadLibrarian()
+            .navigationTitle("Organise")
+            .atlasToolbar(settings: $settings, state: state)
+            // Progress moves on while it's on screen.
+            .task { await state.followLibrarian() }
+            .onChange(of: state.librarian?.instructions, initial: true) { rules = state.librarian?.instructions ?? "" }
+            .confirmationDialog("Every item gets a new title, summary and tags from the AI. Links and notes stay as they are.", isPresented: $asking, titleVisibility: .visible) {
+                Button("Reorganise everything") { act("reorganize", rules) }
             }
-            .task {
-                await state.loadLibrarian()
-                if instructions.isEmpty, let saved = state.librarian?.organizeInstructions {
-                    instructions = saved
-                }
+        }
+    }
+
+    private func progress(_ librarian: LibrarianStatus) -> some View {
+        // What you organised yourself is done too.
+        let done = librarian.total - librarian.remaining
+        return Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(librarian.running ? "Organising…" : librarian.remaining > 0 ? "\(librarian.remaining) still to organise" : "Everything is organised").font(.headline)
+                ProgressView(value: librarian.total > 0 ? Double(done) / Double(librarian.total) : 1)
+                Text("\(done) of \(librarian.total) items").font(.footnote).foregroundStyle(.secondary)
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                }
+            .padding(.vertical, 4)
+        } footer: {
+            if librarian.syncHours > 0 {
+                Text(librarian.syncHours == 1 ? "Syncs by itself every hour." : "Syncs by itself every \(librarian.syncHours) hours.")
+            }
+        }
+    }
+
+    @ViewBuilder private func actions(_ librarian: LibrarianStatus) -> some View {
+        Button("Sync everything now", systemImage: "arrow.triangle.2.circlepath") { act("sync_all") }
+        if librarian.running {
+            Button("Stop organising", systemImage: "stop.circle") { act("stop") }
+        } else if librarian.remaining > 0 {
+            Button("Organise what’s left", systemImage: "wand.and.stars") { act("start") }
+        }
+        if librarian.unsyncedBookmarks > 0 {
+            Button("Add \(librarian.unsyncedBookmarks) imported bookmarks", systemImage: "square.and.arrow.down") { act("sync_bookmarks") }
+        }
+    }
+
+    private func act(_ action: String, _ instructions: String? = nil) {
+        busy = true
+        problem = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await state.organise(action, instructions: instructions, keep: keep && instructions != nil, edited: edited && instructions != nil)
+            } catch {
+                problem = error.localizedDescription
             }
         }
     }

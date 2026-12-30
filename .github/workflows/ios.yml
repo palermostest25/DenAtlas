@@ -7,6 +7,52 @@ on:
       - 'ios/v[0-9]+.[0-9]+.[0-9]+-[0-9]+'
 
 jobs:
+  test:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+        device: [iPhone 1]
+        include:
+          - { os: macos-26, device: iPad Pro }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4.3.1
+        with:
+          persist-credentials: false
+      - working-directory: apps/ios
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          phone=$(xcrun simctl list devices available | grep -E '^ *${{ matrix.device }}' | grep -oE '[0-9A-F-]{36}' | tail -1)
+          echo "phone=$phone" >> "$GITHUB_ENV"
+      # One thing at a time, as the machine is slow.
+      - working-directory: apps/ios
+        timeout-minutes: 25
+        run: |
+          xcodebuild build-for-testing -quiet -project DenAtlas.xcodeproj -scheme DenAtlas -destination "id=$phone" \
+            -derivedDataPath build-test CODE_SIGN_IDENTITY=-
+      - timeout-minutes: 15
+        run: xcrun simctl bootstatus "$phone" -b
+      - working-directory: apps/ios
+        timeout-minutes: 30
+        run: |
+          python3 UITests/server.py 3199 > server.log 2>&1 &
+          xcodebuild test-without-building -project DenAtlas.xcodeproj -scheme DenAtlas -destination "id=$phone" \
+            -derivedDataPath build-test -resultBundlePath test.xcresult
+      - if: always()
+        working-directory: apps/ios
+        run: |
+          xcrun xcresulttool export attachments --path test.xcresult --output-path shots
+          cp server.log shots/
+      - if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: denatlas-ios-screenshots-${{ matrix.os }}-${{ matrix.device }}
+          path: apps/ios/shots
   preview:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     # The Apple silicon runners are often out of capacity.

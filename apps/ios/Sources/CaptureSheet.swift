@@ -1,64 +1,36 @@
 import SwiftUI
 
 struct CaptureSheet: View {
-    @EnvironmentObject private var state: AppState
+    @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var why = ""
+    @State var draft: CaptureDraft
     @State private var busy = false
-    @State private var errorMessage: String?
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Link or Note") {
-                    TextField("Paste a URL, service link, or note…", text: $text, axis: .vertical)
-                        .lineLimit(4...8)
-                }
-                Section("Context (Optional)") {
-                    TextField("Why are you saving this?", text: $why)
-                }
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+            Form { CaptureForm(draft: $draft, todos: state.hasTodos, problem: problem) }
+                .navigationTitle(draft.todo ? "Add to-do" : "Save to DenAtlas")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(draft.todo ? "Add" : "Save") { Task { await save() } }
+                            .disabled(busy || draft.text.isBlank)
                     }
                 }
-            }
-            .navigationTitle("Quick Capture")
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                if text.isEmpty && !state.pendingCaptureText.isEmpty {
-                    text = state.pendingCaptureText
-                    why = state.pendingCaptureWhy
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        Task { await submit() }
-                    }
-                    .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
         }
+        .interactiveDismissDisabled(!draft.text.isBlank)
     }
 
-    private func submit() async {
+    private func save() async {
         busy = true
-        errorMessage = nil
         defer { busy = false }
         do {
-            try await state.capture(text: text, why: why)
-            state.pendingCaptureText = ""
-            state.pendingCaptureWhy = ""
+            try await state.save(draft)
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            problem = error.localizedDescription
         }
     }
 }

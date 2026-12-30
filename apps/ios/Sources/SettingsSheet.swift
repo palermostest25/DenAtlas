@@ -1,48 +1,33 @@
 import SwiftUI
 
 struct SettingsSheet: View {
-    @EnvironmentObject private var state: AppState
+    @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
             List {
-                if let cfg = state.config {
-                    Section("Connection") {
-                        LabeledContent("Server", value: cfg.normalizedAddress)
-                        LabeledContent("Auth", value: cfg.authMode.label)
-                        if cfg.authMode == .password {
-                            LabeledContent("Account", value: cfg.email)
-                        }
-                        LabeledContent("LAN Self-Signed TLS", value: cfg.allowSelfSignedLan ? "Allowed" : "Strict")
-                    }
-
-                    if let setupUrl = URL(string: cfg.normalizedAddress + "/admin/setup") {
-                        Section("Web Administration") {
-                            Button {
-                                openURL(setupUrl)
-                            } label: {
-                                Label("Open DenAtlas Web Setup", systemImage: "safari")
-                            }
+                if let config = state.client?.config {
+                    Section {
+                        LabeledContent("Server", value: hostName(URL(string: config.normalizedAddress)) ?? config.address)
+                        LabeledContent("Signed in", value: config.authMode == .password ? config.email : "With an API key")
+                        if let setup = URL(string: config.normalizedAddress + "/admin/setup") {
+                            Link("Set up your server", destination: setup)
                         }
                     }
                 }
-
                 Section {
-                    Button("Sign Out", role: .destructive) {
-                        state.signOut()
+                    Button("Sign out", role: .destructive) {
                         dismiss()
+                        state.signOut()
                     }
+                } footer: {
+                    Text("DenAtlas \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }

@@ -1,166 +1,66 @@
 import SwiftUI
 
+private let opinions: [(value: String?, name: String)] = [
+    (nil, "Any opinion"), ("love", "Loved"), ("like", "Liked"), ("meh", "Meh"), ("dislike", "Disliked"), ("noted", "Has notes"), ("none", "Unrated"),
+]
+
 struct LibraryView: View {
-    @EnvironmentObject private var state: AppState
-    @Environment(\.openURL) private var openURL
-    @Binding var showSettings: Bool
+    @Environment(AppState.self) private var state
+    @Binding var settings: Bool
 
     var body: some View {
-        NavigationStack {
+        @Bindable var state = state
+        NavigationStack(path: $state.libraryPath) {
             List {
-                if let kinds = state.catalog?.kinds, !kinds.isEmpty {
+                Section {
+                    ScrollView(.horizontal) { filters }
+                        .scrollIndicators(.hidden)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+                if let problem = state.libraryProblem { Text(problem).foregroundStyle(.red) }
+                if let library = state.library {
                     Section {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                filterChip(title: "All", active: state.selectedKind == nil) {
-                                    state.selectedKind = nil
-                                    Task { await state.loadLibrary() }
-                                }
-                                ForEach(kinds) { facet in
-                                    filterChip(
-                                        title: "\(facet.name.capitalized) (\(facet.count))",
-                                        active: state.selectedKind == facet.name
-                                    ) {
-                                        state.selectedKind = state.selectedKind == facet.name ? nil : facet.name
-                                        Task { await state.loadLibrary() }
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
+                        ForEach(library.records) { RecordRow(record: $0) }
+                    } header: {
+                        Text(library.records.isEmpty ? "Nothing here matches" : library.total == 1 ? "1 item" : "\(library.total) items").textCase(nil)
+                    } footer: {
+                        if library.total > library.records.count { Text("Showing the first \(library.records.count). Search to narrow it down.") }
                     }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                }
-
-                if let err = state.libraryError {
-                    Text(err).foregroundStyle(.red).font(.footnote)
-                }
-
-                if state.isLoadingLibrary && state.records.isEmpty {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                        Spacer()
-                    }
-                } else {
-                    Section(header: Text("\(state.totalMatched) matching records")) {
-                        ForEach(state.records) { rec in
-                            recordRow(rec)
-                        }
-                    }
+                } else if state.libraryProblem == nil {
+                    ProgressView().frame(maxWidth: .infinity)
                 }
             }
-            .listStyle(.insetGrouped)
+            .listSectionSpacing(.compact)
+            .searchable(text: $state.libraryWords, prompt: "Filter your library")
+            .onChange(of: state.libraryWords) { state.browse() }
+            .refreshable { await state.refresh() }
             .navigationTitle("Library")
-            .searchable(text: $state.searchQuery, prompt: "Search bookmarks, stars, services…")
-            .onSubmit(of: .search) {
-                Task { await state.loadLibrary() }
-            }
-            .onChange(of: state.searchQuery) { _, _ in
-                state.scheduleLibrarySearch()
-            }
-            .refreshable {
-                await state.refreshAll()
-            }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        state.pendingCaptureText = ""
-                        state.pendingCaptureWhy = ""
-                        state.showCaptureSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                }
-            }
+            .navigationDestination(for: String.self) { ItemView(id: $0) }
+            .atlasToolbar(settings: $settings, state: state)
         }
     }
 
-    private func filterChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.medium))
+    private var filters: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Opinion", selection: Binding(get: { state.opinion }, set: { state.pick(opinion: $0) })) {
+                    ForEach(opinions, id: \.value) { Text($0.name).tag($0.value) }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(opinions.first { $0.value == state.opinion }?.name ?? "Any opinion")
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .font(.subheadline.weight(state.opinion == nil ? .regular : .semibold))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(active ? Color.accentColor : Color(.tertiarySystemFill), in: Capsule())
-                .foregroundStyle(active ? .white : .primary)
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func recordRow(_ rec: AtlasRecord) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                Text(rec.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                Spacer(minLength: 8)
-                if let kind = rec.kind, !kind.isEmpty {
-                    Text(kind)
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.accentColor.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.tint)
-                }
+                .frame(minHeight: 34)
+                .background(state.opinion == nil ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.tint.opacity(0.2)), in: .capsule)
             }
-
-            if let summary = rec.summary, !summary.isEmpty {
-                Text(summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-            } else if let text = rec.text, !text.isEmpty, text != rec.title {
-                Text(text)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            if let tags = rec.tags, !tags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(tags.prefix(5), id: \.self) { tag in
-                            Button {
-                                state.selectedTag = state.selectedTag == tag ? nil : tag
-                                Task { await state.loadLibrary() }
-                            } label: {
-                                Text("#\(tag)")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        state.selectedTag == tag ? Color.accentColor.opacity(0.25) : Color(.tertiarySystemFill),
-                                        in: Capsule()
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-
-            HStack {
-                if let source = rec.source {
-                    Text(source)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-                if let url = rec.directURL {
-                    Button {
-                        openURL(url)
-                    } label: {
-                        Label(rec.hostBadge ?? "Open", systemImage: "arrow.up.right")
-                            .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                }
+            if let tag = state.tag { Chip(title: "#\(tag)", icon: "xmark", on: true) { state.pick(tag: tag) } }
+            Chip(title: state.catalog.map { "All \($0.total)" } ?? "All", on: state.kind == nil) { state.pick(kind: nil) }
+            ForEach(state.catalog?.kinds ?? []) { facet in
+                Chip(title: "\(facet.name.capitalized) \(facet.count)", on: state.kind == facet.name) { state.pick(kind: facet.name) }
             }
         }
         .padding(.vertical, 4)
