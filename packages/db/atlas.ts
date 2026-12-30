@@ -126,6 +126,21 @@ function canonical(raw: string) {
   return url.href;
 }
 
+/** Drops what Markdown or a sentence left at the end of a link. */
+export function trimLink(raw: string) {
+  let url = raw;
+  while (url) {
+    const last = url[url.length - 1];
+    const open = { ")": "(", "]": "[", "}": "{" }[last];
+    const stray = open
+      ? url.split(last).length > url.split(open).length
+      : /[.,;!*>'"`]/.test(last);
+    if (!stray) break;
+    url = url.slice(0, -1);
+  }
+  return url;
+}
+
 export function normalizeKind(raw?: string | null, hasUrl = false): AtlasKind {
   const cleaned = raw?.trim().toLowerCase() ?? "";
   if (KIND_SET.has(cleaned)) return cleaned as AtlasKind;
@@ -212,13 +227,14 @@ function extract(owner: string, input: Capture) {
       tasks.push(line.trim());
       continue;
     }
-    const links = line.match(/https?:\/\/[^\s<>"`]+/gi) ?? [];
+    // In [text](link) the text can be a link too, so stop between them.
+    const links = line.match(/https?:\/\/(?:(?!\]\()[^\s<>"`])+/gi) ?? [];
     if (!links.length) {
       notes.push(line);
       continue;
     }
     for (const raw of links) {
-      const url = raw.replace(/[.,;!]+$/, "");
+      const url = trimLink(raw);
       let key: string;
       try {
         key = canonical(url);
@@ -228,6 +244,7 @@ function extract(owner: string, input: Capture) {
       const entity = digest([owner, "link", key, input.account ?? null]);
       const title =
         line
+          .replace(/\[([^\]]+)\]\(https?:\/\/[^\s]+\)/gi, "$1")
           .replace(/https?:\/\/\S+/gi, "")
           .trim()
           .slice(0, 120) || new URL(url).hostname;
@@ -1575,6 +1592,129 @@ export function structuredTwin(
     status: "indexed",
     aiModel: row.aiModel,
   };
+}
+
+/** The items saved for exactly this address, the newest first. */
+export function findByUrl(db: Connection, owner: string, url: string) {
+  const parsed = new URL(url);
+  // With and without the slash at the end is the same page.
+  const other = new URL(url);
+  other.pathname = parsed.pathname.endsWith("/")
+    ? parsed.pathname.slice(0, -1)
+    : `${parsed.pathname}/`;
+  const entities = [parsed.href, other.href].map((href) =>
+    digest([owner, "link", canonical(href), null]),
+  );
+  return db
+    .prepare(
+      `SELECT e.evidenceId,e.url,e.receipt,r.externalId,coalesce(rec.title,e.title) title
+       FROM atlasEvidence e JOIN atlasReceipts r ON r.id=e.receipt AND r.owner=e.owner
+       LEFT JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
+       WHERE e.owner=? AND e.entity IN (?,?)
+       ORDER BY r.createdAt DESC, e.evidenceId DESC`,
+    )
+    .all(owner, ...entities) as {
+    evidenceId: number;
+    url: string;
+    receipt: string;
+    externalId: string | null;
+    title: string;
+  }[];
+}
+
+/** Everything about one item that changeItem() can change. */
+export interface ItemState {
+  url: string | null;
+  entity: string;
+  title: string;
+  why: string | null;
+  record: (StructureInput & { status: AtlasStatus }) | null;
+}
+
+export function itemState(
+  db: Connection,
+  owner: string,
+  evidenceId: number,
+): ItemState | null {
+  const row = db
+    .prepare(
+      `SELECT e.receipt,r.why FROM atlasEvidence e
+       JOIN atlasReceipts r ON r.id=e.receipt AND r.owner=e.owner
+       WHERE e.owner=? AND e.evidenceId=?`,
+    )
+    .get(owner, evidenceId) as
+    | { receipt: string; why: string | null }
+    | undefined;
+  const copy =
+    row &&
+    syncedCopies(db, owner, row.receipt).find(
+      (item) => item.evidenceId === evidenceId,
+    );
+  if (!copy) return null;
+  const { url, entity, title, record } = copy;
+  return { url, entity, title, why: row.why, record };
+}
+
+/**
+ * Changes a saved item in place. What was originally captured stays as it is,
+ * and passing an earlier itemState() puts everything back.
+ */
+export function changeItem(
+  db: Connection,
+  owner: string,
+  evidenceId: number,
+  change: Partial<ItemState>,
+) {
+  const before = itemState(db, owner, evidenceId);
+  if (!before) return false;
+  const next = { ...before, ...change };
+  if (change.url && !change.entity)
+    next.entity = digest([owner, "link", canonical(change.url), null]);
+  if (CREDENTIAL_RE.test(JSON.stringify([next.url, next.title, next.why])))
+    throw new CaptureError("Remove credentials before saving.");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      `UPDATE atlasReceipts SET why=? WHERE owner=? AND id=(
+         SELECT receipt FROM atlasEvidence WHERE evidenceId=? AND owner=?)`,
+    ).run(next.why, owner, evidenceId, owner);
+    db.prepare(
+      "UPDATE atlasEvidence SET url=?,entity=?,title=? WHERE evidenceId=? AND owner=?",
+    ).run(next.url, next.entity, next.title, evidenceId, owner);
+    // Writing the record is also what updates the search index.
+    writeStructureTx(
+      db,
+      owner,
+      evidenceId,
+      next.title,
+      !!next.url,
+      next.record ?? { title: next.title, status: "raw" },
+      new Date().toISOString(),
+    );
+    db.exec("COMMIT");
+    return true;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Adds the owner's own words to an item, unless they are already there. */
+export function addContext(
+  db: Connection,
+  owner: string,
+  evidenceId: number,
+  text: string,
+) {
+  const state = itemState(db, owner, evidenceId);
+  if (!state) return false;
+  const news = text
+    .split("\n")
+    .filter((line) => line.trim() && !state.why?.includes(line.trim()))
+    .join("\n");
+  if (!news) return true;
+  const why = [state.why, news].filter(Boolean).join("\n");
+  return changeItem(db, owner, evidenceId, { why });
 }
 
 /** Rename or merge tags across one owner's records. Returns records changed. */

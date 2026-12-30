@@ -42,6 +42,8 @@ export const connection = z.strictObject({
   username: z.string().trim().max(128).optional(),
   options: options.optional(),
   anonymous: z.boolean().optional(),
+  /** Whether repositories saved here are starred on GitHub too. */
+  star: z.boolean().optional(),
   lan: z.boolean().optional(),
   origin: z.string().trim().max(512).default(""),
   detail: z.string().trim().max(2048).default(""),
@@ -109,6 +111,18 @@ export function resolveConnection(
     throw Error("Invalid GitHub username");
   if (!value.username || name === "github") value.key = value.key.trim();
   const previous = current[name];
+  if (name !== "github") delete value.star;
+  // The username alone is enough to read stars, so saving it keeps the token
+  // that is there for giving them.
+  else if (
+    previous?.star &&
+    value.anonymous &&
+    value.username?.toLowerCase() === previous.username?.toLowerCase()
+  ) {
+    delete value.anonymous;
+    value.star = true;
+    value.key = previous.key;
+  }
   if (name === "github" || name === "todoist" || name === "raindrop")
     value.origin = "";
   else if (name === "network") {
@@ -241,12 +255,10 @@ export function isAllowedOrigin(request: Request): boolean {
 
 export function publicSettings(owner: string) {
   return Object.fromEntries(
-    Object.entries(settings(owner)).map(
-      ([name, { origin, detail, username, options, lan, anonymous }]) => [
-        name,
-        { origin, detail, username, options, lan, anonymous },
-      ],
-    ),
+    Object.entries(settings(owner)).map(([name, { key: _key, ...rest }]) => [
+      name,
+      rest,
+    ]),
   );
 }
 

@@ -722,6 +722,20 @@
       "when": 1798430133828,
       "tag": "0102_atlas_receipt_external",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "6",
+      "when": 1798606800000,
+      "tag": "0103_atlas_todoist",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "6",
+      "when": 1798606801000,
+      "tag": "0104_atlas_stars",
+      "breakpoints": true
     }
   ]
 }

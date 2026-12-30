@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import AtlasModels from "@/components/admin/AtlasModels";
 import ConnectedApps from "@/components/admin/ConnectedApps";
+import GithubStars from "@/components/admin/GithubStars";
+import TodoistImport from "@/components/admin/todoist/TodoistImport";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "@/lib/i18n/client";
@@ -565,6 +567,8 @@ export default function Setup() {
                         </p>
                       </form>
                     )}
+                    {active && saved && name === "github" && <GithubStars />}
+                    {active && saved && name === "todoist" && <TodoistImport />}
                   </div>
                 );
               })}

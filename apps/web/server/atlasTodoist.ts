@@ -14,8 +14,25 @@ const SCOPE = "data:read_write";
 /** Starts the connection, and is where Todoist sends the owner back to. */
 export const TODOIST_URL = `${serverConfig.publicUrl}/api/atlas/todoist`;
 
+type TodoistProblem =
+  | "sign_in"
+  | "access"
+  | "gone"
+  | "invalid"
+  | "busy"
+  | "down";
+
 /** A problem worth telling the user about, in words they can act on. */
-export class TodoistError extends Error {}
+export class TodoistError extends Error {
+  code: TodoistProblem;
+  /** Seconds Todoist asked to wait, if it did. */
+  retryAfter: number;
+  constructor(message: string, code: TodoistProblem = "down", retryAfter = 0) {
+    super(message);
+    this.code = code;
+    this.retryAfter = retryAfter;
+  }
+}
 
 const RECONNECT = `Todoist needs connecting again: ${TODOIST_URL}`;
 
@@ -54,7 +71,59 @@ const pageSchema = z.object({
   results: z.array(z.unknown()),
   next_cursor: z.string().nullish(),
 });
-const projectSchema = z.object({ id: z.string(), name: z.string() });
+const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  is_shared: z.boolean().nullish(),
+  /** Set for a team's projects. */
+  workspace_id: z.unknown().optional(),
+  is_archived: z.boolean().nullish(),
+  inbox_project: z.boolean().nullish(),
+});
+export type TodoProject = z.infer<typeof projectSchema>;
+const sectionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  project_id: z.string(),
+  is_archived: z.boolean().nullish(),
+});
+export type TodoSection = z.infer<typeof sectionSchema>;
+const labelSchema = z.object({ id: z.string(), name: z.string() });
+export type TodoLabel = z.infer<typeof labelSchema>;
+
+/** A task with everything an import rule can look at. */
+const fullTaskSchema = taskSchema.extend({
+  section_id: z.string().nullish(),
+  parent_id: z.string().nullish(),
+  checked: z.boolean().nullish(),
+  is_deleted: z.boolean().nullish(),
+  updated_at: z.string().nullish(),
+  due: z
+    .object({
+      date: z.string(),
+      string: z.string().nullish(),
+      is_recurring: z.boolean().nullish(),
+    })
+    .nullish(),
+});
+export type FullTodo = z.infer<typeof fullTaskSchema>;
+const commentSchema = z.object({
+  id: z.string(),
+  content: z.string().nullish(),
+  posted_at: z.string().nullish(),
+  is_deleted: z.boolean().nullish(),
+  file_attachment: z
+    .object({
+      resource_type: z.string().nullish(),
+      url: z.string().nullish(),
+      file_url: z.string().nullish(),
+      title: z.string().nullish(),
+      file_name: z.string().nullish(),
+    })
+    .nullish()
+    .catch(null),
+});
+export type TodoComment = z.infer<typeof commentSchema>;
 
 /** Where to-dos that have been ticked off are saved in the atlas. */
 export const DONE_TODOS = "todoist:primary";
@@ -127,7 +196,7 @@ function refresh(owner: string, login: Login) {
         refresh_token: login.refresh,
       });
       if (response.status === 400 || response.status === 401)
-        throw new TodoistError(RECONNECT);
+        throw new TodoistError(RECONNECT, "sign_in");
       if (!response.ok) throw new TodoistError("Todoist isn't responding.");
       return saveLogin(owner, login.clientId, await response.json());
     })().finally(() => refreshing.delete(owner));
@@ -144,7 +213,10 @@ async function call(
 ) {
   const saved = savedKey(owner);
   if (!saved)
-    throw new TodoistError(`Todoist isn't connected. Connect: ${TODOIST_URL}`);
+    throw new TodoistError(
+      `Todoist isn't connected. Connect: ${TODOIST_URL}`,
+      "sign_in",
+    );
   const { login } = saved;
   let token = saved.token;
   if (login && login.expires < Date.now() + 60_000)
@@ -167,26 +239,141 @@ async function call(
   if (response.status === 401) {
     // Another request may have replaced the token in the meantime.
     const latest = savedKey(owner);
-    if (!latest?.login) throw new TodoistError(RECONNECT);
+    if (!latest?.login) throw new TodoistError(RECONNECT, "sign_in");
     token =
       latest.token === token
         ? await refresh(owner, latest.login)
         : latest.token;
     response = await send();
   }
-  if (response.status === 401) throw new TodoistError(RECONNECT);
+  if (response.status === 401) throw new TodoistError(RECONNECT, "sign_in");
   if (response.status === 403)
     throw new TodoistError(
       `Todoist didn't allow that. Connect again and choose Full access: ${TODOIST_URL}`,
+      "access",
     );
   if (response.status === 404)
-    throw new TodoistError("That to-do no longer exists.");
+    throw new TodoistError("That to-do no longer exists.", "gone");
   if (response.status === 400)
     throw new TodoistError(
       "Todoist didn't understand that. Check the date or filter.",
+      "invalid",
+    );
+  if (response.status === 429)
+    throw new TodoistError(
+      "Todoist asked DenAtlas to slow down.",
+      "busy",
+      Number(response.headers.get("retry-after")) || 60,
     );
   if (!response.ok) throw new TodoistError("Todoist isn't responding.");
   return response.status === 204 ? null : response.json();
+}
+
+/** Every page of a list, so nothing after the first is missed. */
+async function listAll<T>(
+  owner: string,
+  path: string,
+  item: z.ZodType<T>,
+  signal?: AbortSignal,
+) {
+  const all: T[] = [];
+  let cursor: string | null | undefined;
+  do {
+    signal?.throwIfAborted();
+    const query = new URLSearchParams({
+      limit: "200",
+      ...(cursor && { cursor }),
+    });
+    const page = pageSchema.parse(
+      await call(
+        owner,
+        "GET",
+        `${path}${path.includes("?") ? "&" : "?"}${query}`,
+      ),
+    );
+    all.push(...page.results.map((result) => item.parse(result)));
+    cursor = page.next_cursor;
+  } while (cursor);
+  return all;
+}
+
+export async function todoAccount(owner: string) {
+  return userSchema.parse(await call(owner, "GET", "/user"));
+}
+
+export function openTodos(owner: string, signal?: AbortSignal) {
+  return listAll(owner, "/tasks", fullTaskSchema, signal);
+}
+
+/** Subtasks that are still open. */
+export function openChildren(owner: string, id: string) {
+  return listAll(owner, `/tasks?parent_id=${id}`, fullTaskSchema);
+}
+
+/** The task as it is now, or null once it's gone. */
+export async function readTodo(owner: string, id: string) {
+  try {
+    const todo = fullTaskSchema.parse(await call(owner, "GET", `/tasks/${id}`));
+    return todo.is_deleted ? null : todo;
+  } catch (error) {
+    if (error instanceof TodoistError && error.code === "gone") return null;
+    throw error;
+  }
+}
+
+/** All comments on a task, in the order they were posted. */
+export async function todoComments(owner: string, id: string) {
+  const comments = await listAll(
+    owner,
+    `/comments?task_id=${id}`,
+    commentSchema,
+  );
+  return comments
+    .filter((comment) => !comment.is_deleted)
+    .sort((a, b) => (a.posted_at ?? "").localeCompare(b.posted_at ?? ""));
+}
+
+export function todoSections(owner: string) {
+  return listAll(owner, "/sections", sectionSchema);
+}
+
+export function todoLabels(owner: string) {
+  return listAll(owner, "/labels", labelSchema);
+}
+
+/**
+ * Asks Todoist what changed since the last time, which is one small request
+ * when nothing did. `changed` is null when everything should be looked at.
+ */
+export async function todoChanges(owner: string, token: string | null) {
+  const answer = z
+    .object({
+      sync_token: z.string(),
+      full_sync: z.boolean().nullish(),
+      items: z.array(z.object({ id: z.string() })).default([]),
+      notes: z.array(z.object({ item_id: z.string() })).default([]),
+      projects: z.array(z.unknown()).default([]),
+      sections: z.array(z.unknown()).default([]),
+      labels: z.array(z.unknown()).default([]),
+    })
+    .parse(
+      await call(owner, "POST", "/sync", {
+        sync_token: token ?? "*",
+        resource_types: ["items", "notes", "projects", "sections", "labels"],
+      }),
+    );
+  const everything =
+    answer.full_sync ||
+    answer.projects.length + answer.sections.length + answer.labels.length > 0;
+  return {
+    token: answer.sync_token,
+    changed: everything
+      ? null
+      : new Set([
+          ...answer.items.map((item) => item.id),
+          ...answer.notes.map((note) => note.item_id),
+        ]),
+  };
 }
 
 /** To-dos matching a Todoist filter such as "today | overdue". */
@@ -228,11 +415,8 @@ export async function searchTodos(owner: string, text: string, limit = 20) {
     .map(({ todo, hits }) => ({ todo, exact: hits === wanted.length }));
 }
 
-export async function todoProjects(owner: string) {
-  const page = pageSchema.parse(
-    await call(owner, "GET", "/projects?limit=200"),
-  );
-  return page.results.map((project) => projectSchema.parse(project));
+export function todoProjects(owner: string) {
+  return listAll(owner, "/projects", projectSchema);
 }
 
 async function projectId(owner: string, name: string) {
@@ -294,7 +478,7 @@ export async function completeTodo(owner: string, id: string, done = true) {
   await call(owner, "POST", `/tasks/${id}/${done ? "close" : "reopen"}`);
 }
 
-function todoUrl(id: string) {
+export function todoUrl(id: string) {
   return `https://app.todoist.com/app/task/${encodeURIComponent(id)}`;
 }
 
@@ -379,7 +563,7 @@ export async function doneTodos(
   since: number | null,
   signal: AbortSignal,
 ) {
-  const me = userSchema.parse(await call(owner, "GET", "/user"));
+  const me = await todoAccount(owner);
   const projects = new Map(
     (await todoProjects(owner)).map(({ id, name }) => [id, name]),
   );
@@ -415,16 +599,7 @@ export async function doneTodos(
     } while (cursor);
   }
 
-  const open = new Set<string>();
-  const params = new URLSearchParams({ limit: "200" });
-  let cursor: string | null | undefined;
-  do {
-    signal.throwIfAborted();
-    const page = pageSchema.parse(await call(owner, "GET", `/tasks?${params}`));
-    for (const task of page.results) open.add(taskSchema.parse(task).id);
-    cursor = page.next_cursor;
-    if (cursor) params.set("cursor", cursor);
-  } while (cursor);
+  const open = new Set((await openTodos(owner, signal)).map(({ id }) => id));
 
   return {
     items: [...done.values()].flatMap(

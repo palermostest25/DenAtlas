@@ -20,6 +20,11 @@
     "@opentelemetry/winston-transport": "^0.23.0",
     "@trpc/server": "^11.9.0",
     "drizzle-orm": "^0.45.4",
+    "http-proxy-agent": "^7.0.2",
+    "https-proxy-agent": "^7.0.6",
+    "ipaddr.js": "^2.2.0",
+    "lru-cache": "^11.2.2",
+    "node-fetch": "^3.3.2",
     "sharp": "^0.35.5",
     "winston": "^3.11.0",
     "zod": "^4.2.0"
@@ -40,6 +45,7 @@
   },
   "main": "index.ts",
   "exports": {
-    ".": "./index.ts"
+    ".": "./index.ts",
+    "./network": "./src/network.ts"
   }
 }

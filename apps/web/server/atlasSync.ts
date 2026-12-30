@@ -13,6 +13,7 @@ import { startLibrarian } from "./atlasLibrarian";
 import { isSlot } from "./atlasModels";
 import { readSource, routing, settings } from "./atlasSetup";
 import type { Provider } from "./atlasSetup";
+import { starSaved } from "./atlasStars";
 import { DONE_TODOS, doneTodos } from "./atlasTodoist";
 
 type Connection = Pick<Database.Database, "prepare" | "exec">;
@@ -244,7 +245,21 @@ async function saveDoneTodos(
     saved.length ? Date.now() - RECENTLY_DONE : null,
     signal,
   );
-  const counts = await saveItems(db, owner, items);
+  // What a task was about says more than the task, once that is saved.
+  const imported = new Set(
+    (
+      db
+        .prepare(
+          "SELECT taskId FROM atlasTodoistTasks WHERE owner=? AND saved!='[]'",
+        )
+        .all(owner) as { taskId: string }[]
+    ).map(({ taskId }) => taskId),
+  );
+  const counts = await saveItems(
+    db,
+    owner,
+    items.filter((item) => !imported.has(item.externalId)),
+  );
   // One that was put back isn't done after all. The owner's own words stay.
   for (const { id, externalId, edited } of saved)
     if (open.has(externalId) && !edited && undo(db, owner, id))
@@ -313,6 +328,8 @@ export async function syncAllSources(
         results.push({ name, status: "error", total: 0, added: 0, updated: 0 });
       }
     }
+
+    void starSaved(db, owner);
 
     entry.state.results = results;
     entry.state.lastRunAt = new Date().toISOString();

@@ -17,6 +17,7 @@ import {
   save,
   settings,
 } from "@/server/atlasSetup";
+import { setStarring, starStatus } from "@/server/atlasStars";
 import { revokeTodoist } from "@/server/atlasTodoist";
 import { ensureAutoSync, importSingleSource } from "@/server/atlasSync";
 import { z } from "zod";
@@ -81,6 +82,12 @@ async function setup(request: Request) {
           value: connection,
         }),
         z.strictObject({
+          action: z.literal("stars"),
+          /** Left out to only ask how it's going. */
+          on: z.boolean().optional(),
+          token: z.string().trim().max(255).default(""),
+        }),
+        z.strictObject({
           action: z.enum(["remove", "import"]),
           name: provider,
         }),
@@ -108,6 +115,13 @@ async function setup(request: Request) {
         256,
       );
       return reply({ model, elapsed: Date.now() - start });
+    }
+    if (body.action === "stars") {
+      const refused =
+        body.on === undefined
+          ? null
+          : await setStarring(db.$client, user.id, body.on, body.token);
+      return reply({ ...starStatus(db.$client, user.id), refused });
     }
     if (body.action === "restore") {
       for (const { createdAt, ...record } of body.records)
