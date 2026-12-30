@@ -1,23 +1,56 @@
-# DenAtlas beta clients
+# Apps
 
-Use a test account on a trusted HTTPS server. Download from the [prerelease](https://github.com/palermostest25/DenAtlas/releases/tag/v0.1.0-beta.1) and compare the SHA-256 of each file with SHA256SUMS. These are developer builds with no trusted publisher signature or store distribution. Leave OS security protections enabled. Build from reviewed source if your OS blocks installation.
+Everything is on the [latest release](https://github.com/palermostest25/DenAtlas/releases/latest). Each app asks for your server's address and the same sign-in as on the web.
 
-| Client | Install | Coverage and verification |
+| App | Get it | Updates |
 | --- | --- | --- |
-| Web | [Linux Compose](../deploy/INSTALL.md) | Capture, recall, history, undo, task suggestions, local assistant and optional summaries. Chromium home and assistant checked with seeded data at 390, 768 and 1440 CSS pixels in both themes. |
-| Linux amd64 | On Debian 13 with Secret Service, run `sudo apt install ./DenAtlas-linux-amd64.deb`, then `denatlas-desktop`. Requires glibc 2.41+. | Tk capture, encrypted offline queue, recall, details, source links. Virtual display smoke test only. |
-| Windows x64 | Use the per-user setup EXE or extract the entire portable ZIP, then open DenAtlas/DenAtlas.exe. | Same desktop client, build and unit tests only. No Authenticode. |
-| macOS arm64 / x64 | Select the matching DMG, open and copy DenAtlas.app to Applications if permitted. | Same client, build and unit tests only. No Developer ID or notarization. |
-| iOS simulator | On a Mac with Xcode, boot a compatible simulator, extract DenAtlas-simulator.zip with `ditto -x -k DenAtlas-simulator.zip .`, then `xcrun simctl install booted DenAtlas.app`. | React Native Home opens Atlas capture, search, receipt undo and single-item retry. Build only. No device IPA. |
-| Android | For the test-key APK only, use an authorized disposable arm64 or x86_64 emulator with `adb install DenAtlas-android-test.apk`. AAB is a build artifact and cannot be installed directly. | Same mobile features. No production signature. Never use the shared debug key for trusted upgrades. |
-| Chrome / Firefox | Extract each ZIP separately. Load the Chrome directory through Developer mode → Load unpacked. For Firefox use about:debugging → This Firefox → Load Temporary Add-on and select manifest.json. | Extension archives built and checked. Existing bookmark saver only. No store signature or continuous tree synchronization verified. |
+| Windows | `DenAtlas-windows-setup.exe` | By itself |
+| Mac (Intel and Apple silicon) | `DenAtlas-mac.dmg`, then drag it to Applications | By itself |
+| Linux | `DenAtlas-linux.AppImage`, or `DenAtlas-linux.deb` for Debian and Ubuntu | AppImage by itself, `.deb` by installing the next one |
+| Android 8 or later | `DenAtlas-android.apk` | Install the next one over it |
+| iPhone and iPad (iOS 17 or later) | `DenAtlas-ios-unsigned.ipa`, signed with your own Apple ID by [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) | Sideload the next one |
 
-Desktop uses [OS credential storage](../apps/desktop/README.md) and a dedicated `atlas:readwrite` key. Add `bookmarks:read` only for legacy recall. Mobile uses the existing server sign-in flow. Native clients lack complete assistant, editing and tablet parity. No real device, live keychain, mobile offline recovery, accessibility or automatic client upgrade qualification.
+The builds don't have a paid Apple or Microsoft certificate, so the first time you open one:
 
-## Building with owner credentials
+- **Windows:** choose **More info → Run anyway**.
+- **Mac:** open it once, then choose **System Settings → Privacy & Security → Open Anyway**.
+- **Android:** allow your browser or file manager to install apps.
 
-Use a clean checkout of the release and `pnpm install --frozen-lockfile`. Confirm the owner controls the app identifiers before provisioning. Keep signing keys in platform credential stores or private CI secrets.
+Compare a download with `SHA256SUMS` if you want to be sure of it.
 
-- iOS on macOS with Xcode and CocoaPods, from apps/mobile run `pnpm exec expo prebuild --platform ios`. Open the generated workspace in Xcode. Select the owner's Team, unique bundle ID and matching profiles for each target under Signing & Capabilities. Run on a registered device or Product → Archive → Distribute App → Development for registered test devices. Simulator binaries cannot be signed into device builds.
-- Android with JDK 17 and Android SDK, from apps/mobile run `pnpm exec expo prebuild --platform android`. Open android in Android Studio, choose Build → Generate Signed Bundle / APK, select app, the owner's keystore, alias and release variant. Verify the output with `apksigner verify --verbose --print-certs` for an APK or `jarsigner -verify` for a bundle. Retain the original key for future releases.
-- Desktop build commands are in the [client workflow](../.github/workflows/extension.yml). For Windows use the owner's certificate in the Windows store and `signtool sign /a /fd SHA256 /tr TIMESTAMP_URL /td SHA256 dist\DenAtlas\DenAtlas.exe` before packaging. From a fresh staging directory containing the PyInstaller DenAtlas folder run `python /path/to/apps/desktop/package-windows.py` with NSIS 3 on PATH. Sign the resulting setup EXE separately. On macOS supply the Developer ID Application identity to PyInstaller via `--codesign-identity`, verify the bundle using `codesign --verify --deep --strict`, sign the DMG with that identity, then use `xcrun notarytool submit DenAtlas.dmg --keychain-profile PROFILE --wait` and after acceptance `xcrun stapler staple DenAtlas.dmg`. Owner signing procedures remain untested.
+## What they do
+
+| | Desktop | Android | iPhone and iPad |
+| --- | --- | --- | --- |
+| Search, and ask questions | ✓ | ✓ | ✓ |
+| Exact counts, with filters and follow-ups | ✓ | ✓ | ✓ |
+| What you think of things, with undo | ✓ | ✓ | ✓ |
+| Whether something is deployed at home | ✓ | ✓ | ✓ |
+| Save from anywhere | `Ctrl+Shift+Space`, `⌘⇧Space` on a Mac | Share button | Share button, Siri and Shortcuts |
+| Save without a connection | ✓ | ✓ | ✓ |
+| Add to your Todoist list | ✓ | ✓ | ✓ |
+| Set up the server | ✓ | Opens the web | Opens the web |
+
+The desktop app's main window is your server's web app, so it has everything the web has. [More about the desktop app](../apps/desktop/README.md).
+
+What you save without a connection stays on the device until the server confirms it. The desktop and Android apps send it by themselves. On iPhone and iPad it's sent the next time you open DenAtlas.
+
+The phone apps keep your password in the Android Keystore or the iOS keychain. The desktop app only keeps the web app's session.
+
+A home server with a self-made certificate works on the phones when **Trust my home network** is on. That only covers addresses such as `192.168.1.10`. On a computer, trust the certificate in the system first.
+
+## Coming from an older version
+
+- **Android before 1.4:** uninstall it first. Those builds were each signed with a different key, and Android refuses to install one over another. From 1.4 on, updates install over each other.
+- **Desktop before 1.4:** uninstall it. The new app is a different program, and doesn't use an API key.
+
+## Building them
+
+| App | Folder | Workflow |
+| --- | --- | --- |
+| Desktop | `apps/desktop` | `desktop.yml` |
+| Android | `apps/android` | `android.yml` |
+| iPhone and iPad | `apps/ios` | `ios.yml`, which also uses the app in a simulator and keeps screenshots |
+| Browser extension | `apps/browser-extension` | `extension.yml` |
+
+An Android release needs the signing key in the `ANDROID_KEYSTORE` (base64) and `ANDROID_KEYSTORE_PASSWORD` secrets. A build without it is signed with a key for trying things out.
