@@ -9,7 +9,8 @@ on:
 jobs:
   preview:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    # The Apple silicon runners are often out of capacity.
+    runs-on: macos-26-intel
     permissions:
       contents: read
     steps:

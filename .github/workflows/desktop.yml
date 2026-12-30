@@ -17,7 +17,7 @@ jobs:
             bundles: appimage,deb
           - os: windows-2025
             bundles: nsis
-          - os: macos-15
+          - os: macos-26-intel
             bundles: app,dmg
             target: universal-apple-darwin
     runs-on: ${{ matrix.os }}
