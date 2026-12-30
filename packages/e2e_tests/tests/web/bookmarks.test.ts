@@ -9,6 +9,7 @@ import {
   it,
   reload,
   signIn,
+  waitForAtlas,
   WORKER_TEST_TIMEOUT,
 } from "../../utils/browser";
 import { waitUntil } from "../../utils/general";
@@ -22,6 +23,7 @@ async function seedBookmark(page: Page) {
   await signIn(page, email);
   const bookmark = page.locator("[data-bookmark-index]");
   await expect(bookmark).toHaveCount(1);
+  await waitForAtlas(page);
   return bookmark;
 }
 

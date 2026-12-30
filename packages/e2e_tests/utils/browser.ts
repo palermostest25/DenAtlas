@@ -87,6 +87,30 @@ export async function signIn(page: Page, email: string, password = "test1234") {
   await expect(page).toHaveURL(/\/dashboard\/bookmarks$/, { timeout: 30000 });
 }
 
+// The home page shows the atlas above the bookmarks and loads it in the browser,
+// which moves the bookmarks down. Call this before hovering a bookmark there:
+// once the card moves, the pointer is no longer over it and its hover-only
+// buttons disappear.
+export async function waitForAtlas(page: Page) {
+  const atlas = page.getByRole("region", { name: "DenAtlas", exact: true });
+  await expect(atlas).toBeVisible();
+  await expect(
+    atlas.getByRole("status").filter({ hasText: "Searching your atlas…" }),
+  ).toHaveCount(0, { timeout: 30000 });
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const height = (await atlas.boundingBox())?.height ?? -1;
+        const still = height === last;
+        last = height;
+        return still;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+}
+
 // The bookmark cards on screen. Hidden card elements can still be in the DOM,
 // so only the visible ones are matched.
 export function bookmarkCards(page: Page) {

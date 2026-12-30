@@ -11,6 +11,7 @@ import {
   it,
   reload,
   signIn,
+  waitForAtlas,
   waitForHydration,
   waitForTaggingToFinish,
   WORKER_TEST_TIMEOUT,
@@ -55,6 +56,8 @@ function selectionOverlay(page: Page, text: string) {
 async function selectInBulk(page: Page, texts: string[]) {
   const [first, ...rest] = texts;
   const firstCard = cardWithText(page, first);
+  await expect(firstCard).toBeVisible();
+  await waitForAtlas(page);
   await firstCard.hover();
   await firstCard.getByRole("button", { name: "Select", exact: true }).click();
   await expect(bulkToolbar(page)).toBeVisible();
