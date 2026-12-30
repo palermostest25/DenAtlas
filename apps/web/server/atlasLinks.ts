@@ -3,7 +3,9 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmAutolinkLiteralFromMarkdown } from "mdast-util-gfm-autolink-literal";
 import { gfmAutolinkLiteral } from "micromark-extension-gfm-autolink-literal";
 
-import { trimLink } from "@karakeep/db/atlas";
+import { cleanUrl, isSearch, privateHost } from "@karakeep/db/atlasLinks";
+
+export { cleanUrl };
 
 export interface FoundLink {
   url: string;
@@ -18,19 +20,6 @@ export interface FoundLink {
  */
 export type LinkUse = "save" | "search" | "private" | "aside";
 
-const TRACKING =
-  /^(utm_[a-z_]+|gclid|gbraid|wbraid|dclid|fbclid|msclkid|twclid|ttclid|yclid|igshid|igsh|mc_cid|mc_eid|_hsenc|_hsmi|vero_id|ref_src|ref_url)=/i;
-// These sites use "ref" for a branch, not for where a visitor came from.
-const CODE_HOSTS = /(^|\.)(github|gitlab|bitbucket|codeberg)\.(com|org)$/;
-const SHARE_HOSTS = /(^|\.)(youtube\.com|youtu\.be|spotify\.com)$/;
-const SEARCH_HOSTS =
-  /(^|\.)(google(\.[a-z]{2,3}){1,2}|bing\.com|duckduckgo\.com|search\.brave\.com|ecosia\.org|startpage\.com|kagi\.com|search\.yahoo\.com|yandex\.com|baidu\.com)$/;
-const REDIRECTS: [RegExp, string, string[]][] = [
-  [/(^|\.)google(\.[a-z]{2,3}){1,2}$/, "/url", ["q", "url"]],
-  [/^l\.(facebook|instagram)\.com$/, "/l.php", ["u"]],
-  [/(^|\.)youtube\.com$/, "/redirect", ["q"]],
-  [/^out\.reddit\.com$/, "", ["url"]],
-];
 const SECRET_PARAMS =
   /[?&#](access_token|id_token|refresh_token|token|api_?key|key|password|passwd|pwd|secret|signature|sig|x-(amz|goog)-(signature|credential)|jwt|session(id)?|otp|invite_token|reset_token)=/i;
 const SECRET_PATHS =
@@ -45,47 +34,6 @@ export function isGeneric(text: string) {
   return GENERIC_TEXT.test(text);
 }
 
-/** The address to save: whole, without tracking or stray Markdown. */
-export function cleanUrl(raw: string): string | null {
-  let url: URL;
-  try {
-    url = new URL(trimLink(raw.trim()));
-  } catch {
-    return null;
-  }
-  if (!/^https?:$/.test(url.protocol) || !url.hostname) return null;
-  for (const [host, path, names] of REDIRECTS)
-    if (host.test(url.hostname) && (!path || url.pathname === path)) {
-      const target = names.map((name) => url.searchParams.get(name));
-      const inner = target.find((value) => /^https?:\/\//i.test(value ?? ""));
-      if (inner) return cleanUrl(inner);
-    }
-  // Taken apart by hand, since URLSearchParams would rewrite what stays.
-  url.search = url.search
-    .slice(1)
-    .split("&")
-    .filter(
-      (part) =>
-        !TRACKING.test(part) &&
-        !(/^ref=/i.test(part) && !CODE_HOSTS.test(url.hostname)) &&
-        !(/^si=/.test(part) && SHARE_HOSTS.test(url.hostname)),
-    )
-    .join("&");
-  if (/^#(:~:|google_vignette$)/.test(url.hash)) url.hash = "";
-  return url.href;
-}
-
-function privateHost(host: string) {
-  return (
-    !host.includes(".") ||
-    /\.(local|lan|internal|home|home\.arpa|localhost|ts\.net)$/.test(host) ||
-    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.)/.test(
-      host,
-    ) ||
-    host.startsWith("[")
-  );
-}
-
 export function linkUse(address: string): LinkUse {
   const url = new URL(address);
   if (ASIDES.test(url.hostname)) return "aside";
@@ -98,11 +46,7 @@ export function linkUse(address: string): LinkUse {
     SECRET_PATHS.test(url.pathname)
   )
     return "private";
-  if (
-    SEARCH_HOSTS.test(url.hostname) &&
-    (/^\/(search|webhp)/.test(url.pathname) || url.searchParams.has("q"))
-  )
-    return "search";
+  if (isSearch(url)) return "search";
   return "save";
 }
 

@@ -736,6 +736,13 @@
       "when": 1798606801000,
       "tag": "0104_atlas_stars",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1798606802000,
+      "tag": "0105_atlas_projects",
+      "breakpoints": true
     }
   ]
 }

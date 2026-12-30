@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "apply": "node --import tsx src/apply.ts",
+    "atlas": "node --import tsx src/atlas.ts",
     "snapshot": "node --import tsx src/index.ts",
     "lint": "oxlint --ignore-path=../../.gitignore .",
     "lint:fix": "oxlint --ignore-path=../../.gitignore . --fix",
@@ -14,13 +15,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@karakeep/db": "workspace:^0.1.0",
     "@karakeep/shared": "workspace:^0.1.0",
     "@karakeep/trpc": "workspace:^0.1.0",
     "@trpc/client": "^11.9.0",
+    "better-sqlite3": "^13.0.3",
     "superjson": "^2.2.1"
   },
   "devDependencies": {
     "@karakeep/tsconfig": "workspace:^0.1.0",
+    "@types/better-sqlite3": "^7.6.11",
     "oxlint": "^1.87.0",
     "tsx": "^4.23.13",
     "typescript": "^7.0.2"

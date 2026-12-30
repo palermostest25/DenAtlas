@@ -276,6 +276,18 @@ export function routing(owner: string) {
   return { targets, prefs };
 }
 
+const repoInfo = z.object({
+  name: z.string().regex(/^[\w-]+\/[\w.-]+$/),
+  description: z.string().optional(),
+  homepage: z.string().optional(),
+  topics: z.array(z.string()).optional(),
+  license: z.string().optional(),
+  language: z.string().optional(),
+  archived: z.boolean().optional(),
+  fork: z.boolean().optional(),
+});
+export type RepoInfo = z.infer<typeof repoInfo>;
+
 export async function readSource(
   name: Provider,
   value: Connection,
@@ -324,6 +336,7 @@ export async function readSource(
     externalId: z.string().min(1).max(512),
     was: z.string().min(1).max(512).optional(),
     text: z.string().min(1).max(32000),
+    repo: repoInfo.optional(),
   });
   return stdout
     .trim()

@@ -2,6 +2,7 @@ import { setTimeout } from "node:timers/promises";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 
+import { repoLink } from "@karakeep/db/atlasLinks";
 import logger from "@karakeep/shared/logger";
 
 import { save, settings } from "./atlasSetup";
@@ -11,13 +12,6 @@ type Connection = Pick<Database.Database, "prepare" | "exec">;
 const API = "https://api.github.com";
 /** GitHub asks for a second between changes. */
 const PACE = 1000;
-// Pages on github.com that look like a repository but aren't.
-const NOT_OWNERS = new Set(
-  "about apps codespaces collections contact customer-stories enterprise events explore features issues login marketplace notifications orgs organizations pricing pulls readme search security sessions settings signup site solutions sponsors stars team topics trending users".split(
-    " ",
-  ),
-);
-
 /** What stopped the last round, if anything. */
 export type StarProblem = "token" | "permission" | "busy" | "down";
 interface Job {
@@ -40,12 +34,11 @@ function job(owner: string) {
 /** The repositories some text links to, as "owner/name" in lowercase. */
 export function reposIn(text: string) {
   const found = new Set<string>();
-  for (const [, user, name] of text.matchAll(
-    /(?<![\w.-])(?:www\.)?github\.com\/([a-z\d](?:[a-z\d-]{0,38}))\/([\w.-]+)/gi,
+  for (const [link] of text.matchAll(
+    /(?<![\w.-])(?:www\.)?github\.com\/[^\s<>"`)\]]+/gi,
   )) {
-    const repo = name.replace(/\.+$/, "").replace(/\.git$/i, "");
-    if (repo && !NOT_OWNERS.has(user.toLowerCase()))
-      found.add(`${user}/${repo}`.toLowerCase());
+    const repo = repoLink(link)?.repo;
+    if (repo) found.add(repo);
   }
   return found;
 }

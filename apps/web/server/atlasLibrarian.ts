@@ -11,11 +11,12 @@ import {
   saveStructure,
   structuredTwin,
   syncKarakeepBookmarks,
+  tagRules,
   unindexedEvidence,
   unsyncedBookmarkCount,
 } from "@karakeep/db/atlas";
 
-import { extractJsonObject } from "./atlasIngest";
+import { extractJsonObject, readmeOf } from "./atlasIngest";
 import { complete, route, sensitive } from "./atlasModels";
 import type { Options, Target } from "./atlasModels";
 import { DONE_TODOS } from "./atlasTodoist";
@@ -34,6 +35,8 @@ const LIBRARIAN_SYSTEM =
   "Return exactly one item per input index. Choose kind from allowedKinds. " +
   "Title: a clean human title (drop site-name suffixes, tracking noise and emoji). " +
   "Tags: 2-6 short lowercase topical tags. Strongly prefer tags from existingTags so the library converges on one vocabulary; only add a new tag when nothing fits. Use singular nouns and hyphens (e.g. self-hosting, machine-learning). " +
+  "Never tag with where something was saved or found, such as github, website or starred. " +
+  "A readme is the project's own words: use it for what the project does, never as praise or a claim about the owner. " +
   "Folder names and source tags are hints about the owner's own categories; reuse them when meaningful, ignore generic ones. " +
   "Facts: structured attributes worth filtering on (category, language, platform, pricing, license, host, port, author, stack, status). " +
   "Keywords: search aliases and synonyms the owner might type later.";
@@ -159,7 +162,7 @@ export async function organiseBatch(
   for (const item of items) {
     const record = getEvidenceById(db, owner, item.evidenceId);
     if (!record) continue;
-    const twin = structuredTwin(db, owner, item.entity);
+    const twin = structuredTwin(db, owner, item.entity, item.evidenceId);
     if (twin) {
       saveStructure(db, owner, item.evidenceId, twin);
       counts.reused++;
@@ -188,6 +191,8 @@ export async function organiseBatch(
         host: hostOf(record.url),
         path: record.url ? record.url.slice(0, 200) : null,
         text: record.text.slice(0, 700),
+        // What its own project page says, which nobody else has to see.
+        readme: readmeOf(db, owner, item.evidenceId, 900),
         folder: record.why?.slice(0, 200) ?? null,
         source: record.source,
         currentTags: record.tags.slice(0, 8),
@@ -273,10 +278,11 @@ export async function organiseBatch(
   return true;
 }
 
+/** The tags to choose from, those the owner wants to keep first. */
 function vocabulary(db: Connection, owner: string) {
-  return databaseCatalog(db, owner, false)
-    .tags.slice(0, 80)
-    .map((tag) => tag.name);
+  const kept = tagRules(db, owner).flatMap(({ becomes }) => becomes ?? []);
+  const used = databaseCatalog(db, owner, false).tags.map((tag) => tag.name);
+  return [...new Set([...kept, ...used])].slice(0, 80);
 }
 
 async function organiseAll(
@@ -341,6 +347,8 @@ export async function tidy(
   );
   if (!result) return 0;
   const known = new Set(tags.map((tag) => tag.name));
+  // The owner's own decisions about a tag aren't up for a vote.
+  for (const { becomes } of tagRules(db, owner)) known.delete(becomes ?? "");
   const merge = Object.fromEntries(
     Object.entries(result.value).filter(([from]) => known.has(from)),
   );

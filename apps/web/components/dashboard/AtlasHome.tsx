@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useTranslation } from "@/lib/i18n/client";
+import type { CountAnswer, OpinionReply } from "@/server/atlasConverse";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Compass,
@@ -17,6 +18,7 @@ import {
   Link2,
   LoaderCircle,
   Pencil,
+  PanelBottomOpen,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -27,11 +29,18 @@ import Markdown from "react-markdown";
 import { useHotkeys } from "react-hotkeys-hook";
 import remarkGfm from "remark-gfm";
 
+import type { CountPlan } from "@karakeep/db/atlasCount";
+import type { ProjectView } from "@karakeep/db/atlasProjects";
 import { useDebounce } from "@karakeep/shared-react/hooks/use-debounce";
 
 import AtlasCapture from "./AtlasCapture";
+import { atlasRequest, AtlasRequestError } from "./atlasClient";
+import AtlasCount from "./AtlasCount";
 import AtlasImport from "./AtlasImport";
+import AtlasItem from "./AtlasItem";
 import AtlasLibrarian from "./AtlasLibrarian";
+import AtlasSaid from "./AtlasSaid";
+import { VerdictChip } from "./AtlasTake";
 
 const KINDS = [
   "service",
@@ -50,7 +59,17 @@ const KINDS = [
   "other",
 ] as const;
 
-interface AtlasRecord {
+const OPINIONS = [
+  "love",
+  "like",
+  "meh",
+  "dislike",
+  "none",
+  "noted",
+  "changed",
+] as const;
+
+interface AtlasRecord extends Partial<ProjectView> {
   id: string;
   evidenceId: number | null;
   title: string;
@@ -90,6 +109,28 @@ interface QueryPlan {
   factKey: string;
   factValue: string;
   intent: string;
+}
+
+interface SearchReply {
+  kind?: "recall";
+  records?: AtlasRecord[];
+  terms?: string;
+  plan?: QueryPlan | null;
+  dbStats?: DbStats;
+  answer?: string;
+  todo?: "added" | "completed" | "unclear" | "not_found";
+  model?: string;
+  host?: string;
+  fallback?: boolean;
+  blocked?: boolean;
+  error?: boolean;
+}
+type Reply = SearchReply | CountAnswer;
+
+/** What the last answer listed, so "the second one" stays the same one. */
+interface Context {
+  prior?: string;
+  shown?: string[];
 }
 
 interface DbStats {
@@ -348,6 +389,9 @@ function Result({
   onSelectKind,
   onSelectFactKey,
   onUpdated,
+  open,
+  onOpen,
+  onFind,
 }: {
   record: AtlasRecord;
   position?: number;
@@ -358,6 +402,10 @@ function Result({
   onSelectKind: (kind: string) => void;
   onSelectFactKey: (key: string) => void;
   onUpdated: () => void;
+  /** Whether its details are open. Then "this one" is about it. */
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  onFind: (title: string) => void;
 }) {
   const { t } = useTranslation();
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
@@ -381,165 +429,191 @@ function Result({
   return (
     <li
       id={position === undefined ? undefined : "source-" + position}
-      className="flex items-start gap-3 px-3 py-4 text-sm sm:px-5"
+      className="space-y-3 px-3 py-4 text-sm sm:px-5"
     >
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
-        <Icon aria-hidden className="size-[18px]" />
-      </span>
-      <div className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3
-            className="text-base font-semibold leading-snug tracking-tight"
-            dir="auto"
-          >
-            {position !== undefined && (
-              <span className="me-1.5 text-sm text-teal-700 dark:text-teal-300">
-                [{position + 1}]
+      <div className="flex items-start gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+          <Icon aria-hidden className="size-[18px]" />
+        </span>
+        <div className="min-w-0 flex-1 space-y-1.5 [overflow-wrap:anywhere]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              className="text-base font-semibold leading-snug tracking-tight"
+              dir="auto"
+            >
+              {position !== undefined && (
+                <span className="me-1.5 text-sm text-teal-700 dark:text-teal-300">
+                  [{position + 1}]
+                </span>
+              )}
+              {url ? (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:underline"
+                >
+                  {record.title || url}{" "}
+                  <ExternalLink aria-hidden className="inline size-3.5" />
+                </a>
+              ) : !record.receiptId ? (
+                <Link
+                  className="hover:underline"
+                  href={`/dashboard/preview/${record.id}`}
+                >
+                  {record.title}
+                </Link>
+              ) : (
+                record.title || t("common.note")
+              )}
+            </h3>
+            <button
+              type="button"
+              onClick={() => onSelectKind(record.kind)}
+              className="rounded-md bg-teal-50 px-2 py-0.5 text-xs font-medium capitalize text-teal-800 hover:bg-teal-100 dark:bg-teal-950/80 dark:text-teal-300 dark:hover:bg-teal-900"
+            >
+              {record.kind}
+            </button>
+            {record.status === "indexed" && (
+              <span
+                title={record.aiModel ?? undefined}
+                className="inline-flex items-center gap-1 rounded-md border border-teal-700/20 px-1.5 py-0.5 text-[11px] text-teal-800 dark:text-teal-300"
+              >
+                <Sparkles className="size-3" />
+                {t("atlas.status_indexed")}
               </span>
             )}
-            {url ? (
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:underline"
-              >
-                {record.title || url}{" "}
-                <ExternalLink aria-hidden className="inline size-3.5" />
-              </a>
-            ) : !record.receiptId ? (
-              <Link
-                className="hover:underline"
-                href={`/dashboard/preview/${record.id}`}
-              >
-                {record.title}
-              </Link>
-            ) : (
-              record.title || t("common.note")
+            {record.status === "edited" && (
+              <span className="rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                {t("atlas.status_edited")}
+              </span>
             )}
-          </h3>
-          <button
-            type="button"
-            onClick={() => onSelectKind(record.kind)}
-            className="rounded-md bg-teal-50 px-2 py-0.5 text-xs font-medium capitalize text-teal-800 hover:bg-teal-100 dark:bg-teal-950/80 dark:text-teal-300 dark:hover:bg-teal-900"
-          >
-            {record.kind}
-          </button>
-          {record.status === "indexed" && (
-            <span
-              title={record.aiModel ?? undefined}
-              className="inline-flex items-center gap-1 rounded-md border border-teal-700/20 px-1.5 py-0.5 text-[11px] text-teal-800 dark:text-teal-300"
-            >
-              <Sparkles className="size-3" />
-              {t("atlas.status_indexed")}
-            </span>
-          )}
-          {record.status === "edited" && (
-            <span className="rounded-md border px-1.5 py-0.5 text-[11px] text-muted-foreground">
-              {t("atlas.status_edited")}
-            </span>
-          )}
-        </div>
-        {record.summary && (
-          <p dir="auto" className="text-sm text-muted-foreground">
-            {record.summary}
-          </p>
-        )}
-        {record.why && (
-          <p dir="auto" className="border-s-2 border-teal-500 ps-2">
-            {record.why}
-          </p>
-        )}
-        {url && url !== record.title && (
-          <p className="truncate text-xs text-muted-foreground">{url}</p>
-        )}
-        {(record.tags.length > 0 || facts.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
-            {record.tags.map((tag) => (
-              <button
-                type="button"
-                key={tag}
-                onClick={() => onSelectTag(tag)}
-                className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/80 hover:bg-muted/80 hover:text-foreground"
-              >
-                #{tag}
-              </button>
-            ))}
-            {facts.map(([k, v]) => (
-              <button
-                type="button"
-                key={k}
-                onClick={() => onSelectFactKey(k)}
-                className="rounded-md border bg-background px-2 py-0.5 text-left text-muted-foreground hover:bg-muted/50"
-              >
-                <span className="font-medium text-foreground">{k}:</span> {v}
-              </button>
-            ))}
+            {record.verdict && <VerdictChip verdict={record.verdict} />}
           </div>
-        )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-muted-foreground">
-          <span className="rounded-md bg-muted px-2 py-0.5 font-medium">
-            {record.source}
+          {record.summary && (
+            <p dir="auto" className="text-sm text-muted-foreground">
+              {record.summary}
+            </p>
+          )}
+          {!!record.words?.length && (
+            <p dir="auto">
+              <q>{record.words[0]}</q>
+            </p>
+          )}
+          {record.why && (
+            <p dir="auto" className="border-s-2 border-teal-500 ps-2">
+              {record.why}
+            </p>
+          )}
+          {url && url !== record.title && (
+            <p className="truncate text-xs text-muted-foreground">{url}</p>
+          )}
+          {(record.tags.length > 0 || facts.length > 0) && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+              {record.tags.map((tag) => (
+                <button
+                  type="button"
+                  key={tag}
+                  onClick={() => onSelectTag(tag)}
+                  className="rounded-md bg-muted px-2 py-0.5 font-medium text-foreground/80 hover:bg-muted/80 hover:text-foreground"
+                >
+                  #{tag}
+                </button>
+              ))}
+              {facts.map(([k, v]) => (
+                <button
+                  type="button"
+                  key={k}
+                  onClick={() => onSelectFactKey(k)}
+                  className="rounded-md border bg-background px-2 py-0.5 text-left text-muted-foreground hover:bg-muted/50"
+                >
+                  <span className="font-medium text-foreground">{k}:</span> {v}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-xs text-muted-foreground">
+            <span className="rounded-md bg-muted px-2 py-0.5 font-medium">
+              {record.source}
+            </span>
+            <time dateTime={record.createdAt} title={date.toLocaleString()}>
+              {date.toLocaleDateString(undefined, { dateStyle: "medium" })}
+            </time>
+            <span>
+              {(record.sources?.length ?? 0) > 1
+                ? t("atlas.item.sources", { count: record.sources!.length })
+                : t("atlas.observations", { count: record.observations })}
+            </span>
+          </div>
+          {record.evidenceId !== null && (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => onOpen(!open)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium hover:bg-muted"
+            >
+              <PanelBottomOpen aria-hidden className="size-3.5" />
+              {t(open ? "atlas.item.hide" : "atlas.item.show")}
+            </button>
+          )}
+          {editing && record.evidenceId !== null && (
+            <RecordEditor
+              record={record}
+              onSaved={onUpdated}
+              onClose={() => setEditing(false)}
+            />
+          )}
+          <Evidence record={record} />
+          <span
+            role="status"
+            className="text-xs text-muted-foreground empty:hidden"
+          >
+            {copyStatus === "copied" && t("actions.copied")}
+            {copyStatus === "failed" && t("atlas.copy_error")}
           </span>
-          <time dateTime={record.createdAt} title={date.toLocaleString()}>
-            {date.toLocaleDateString(undefined, { dateStyle: "medium" })}
-          </time>
-          <span>{t("atlas.observations", { count: record.observations })}</span>
         </div>
-        {editing && record.evidenceId !== null && (
-          <RecordEditor
-            record={record}
-            onSaved={onUpdated}
-            onClose={() => setEditing(false)}
-          />
-        )}
-        <Evidence record={record} />
-        <span
-          role="status"
-          className="text-xs text-muted-foreground empty:hidden"
-        >
-          {copyStatus === "copied" && t("actions.copied")}
-          {copyStatus === "failed" && t("atlas.copy_error")}
-        </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-0.5">
-        {canOrganize && record.evidenceId !== null && (
+        <div className="flex shrink-0 items-center gap-0.5">
+          {canOrganize && record.evidenceId !== null && (
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={organizingId !== null}
+              aria-label={`${t("atlas.organize_one")}: ${record.title}`}
+              title={t("atlas.organize_one")}
+              onClick={() => onOrganize(record.evidenceId!)}
+            >
+              {busy ? (
+                <LoaderCircle aria-hidden className="size-4 animate-spin" />
+              ) : (
+                <Sparkles aria-hidden className="size-4" />
+              )}
+            </Button>
+          )}
+          {record.evidenceId !== null && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`${t("atlas.edit_record")}: ${record.title}`}
+              title={t("atlas.edit_record")}
+              onClick={() => setEditing(!editing)}
+            >
+              <Pencil aria-hidden className="size-4" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
-            disabled={organizingId !== null}
-            aria-label={`${t("atlas.organize_one")}: ${record.title}`}
-            title={t("atlas.organize_one")}
-            onClick={() => onOrganize(record.evidenceId!)}
+            aria-label={`${t("actions.copy")}: ${record.title}`}
+            onClick={copy}
+            onBlur={() => setCopyStatus(undefined)}
           >
-            {busy ? (
-              <LoaderCircle aria-hidden className="size-4 animate-spin" />
-            ) : (
-              <Sparkles aria-hidden className="size-4" />
-            )}
+            <Copy aria-hidden className="size-4" />
           </Button>
-        )}
-        {record.evidenceId !== null && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`${t("atlas.edit_record")}: ${record.title}`}
-            title={t("atlas.edit_record")}
-            onClick={() => setEditing(!editing)}
-          >
-            <Pencil aria-hidden className="size-4" />
-          </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`${t("actions.copy")}: ${record.title}`}
-          onClick={copy}
-          onBlur={() => setCopyStatus(undefined)}
-        >
-          <Copy aria-hidden className="size-4" />
-        </Button>
+        </div>
       </div>
+      {open && record.evidenceId !== null && (
+        <AtlasItem id={record.id} onChanged={onUpdated} onFind={onFind} />
+      )}
     </li>
   );
 }
@@ -560,6 +634,8 @@ export default function AtlasHome({
   const [tag, setTag] = useState("");
   const [factKey, setFactKey] = useState("");
   const [status, setStatus] = useState("");
+  const [opinion, setOpinion] = useState("");
+  const [openId, setOpenId] = useState<string>();
   const [sort, setSort] = useState("relevance");
   const [view, setView] = useState<"cards" | "table">("cards");
   const [editingTableId, setEditingTableId] = useState<number | null>(null);
@@ -569,7 +645,9 @@ export default function AtlasHome({
   const [dbNotice, setDbNotice] = useState("");
   const query = useDebounce(term.trim(), 250);
 
-  const hasFilters = Boolean(kind || tag || source || factKey || status);
+  const hasFilters = Boolean(
+    kind || tag || source || factKey || status || opinion,
+  );
 
   const { data: catalog } = useQuery<Catalog>({
     queryKey: ["atlas-catalog", userId],
@@ -601,6 +679,7 @@ export default function AtlasHome({
       source,
       factKey,
       status,
+      opinion,
       sort,
     ],
     queryFn: async ({ signal }): Promise<AtlasRecord[]> => {
@@ -611,6 +690,7 @@ export default function AtlasHome({
       if (source) params.set("source", source);
       if (factKey) params.set("factKey", factKey);
       if (status) params.set("status", status);
+      if (opinion) params.set("opinion", opinion);
       if (sort !== "relevance") params.set("sort", sort);
       params.set("limit", "60");
       const response = await fetch(`/api/atlas?${params.toString()}`, {
@@ -647,19 +727,11 @@ export default function AtlasHome({
 
   const [local, setLocal] = useState(false);
   const [working, setWorking] = useState(false);
-  const [smart, setSmart] = useState<{
-    records?: AtlasRecord[];
-    terms?: string;
-    plan?: QueryPlan | null;
-    dbStats?: DbStats;
-    answer?: string;
-    todo?: "added" | "completed" | "unclear" | "not_found";
-    model?: string;
-    host?: string;
-    fallback?: boolean;
-    blocked?: boolean;
-    error?: boolean;
-  }>();
+  const [reply, setReply] = useState<Reply>();
+  const [context, setContext] = useState<Context>({});
+  const [said, setSaid] = useState<OpinionReply>();
+  const count = reply?.kind === "count" ? reply : undefined;
+  const smart = reply?.kind === "count" ? undefined : reply;
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
 
@@ -673,33 +745,25 @@ export default function AtlasHome({
     current.current?.abort();
     current.current = null;
     setWorking(false);
-    setSmart(undefined);
+    setReply(undefined);
+    setSaid(undefined);
   }
 
-  async function ask() {
-    if (!term.trim() || !ai?.enabled || local || working) return;
-    cancel();
+  /** Runs one request at a time, and forgets it when something else starts. */
+  async function run<T>(
+    request: (signal: AbortSignal) => Promise<T>,
+    onDone: (value: T) => void,
+    onFail: (error: unknown) => void,
+  ) {
+    current.current?.abort();
     const ctrl = new AbortController();
     current.current = ctrl;
     setWorking(true);
     try {
-      const r = await fetch("/api/atlas?ask", {
-        method: "POST",
-        signal: ctrl.signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: term.trim(),
-          source,
-          kind,
-          tag,
-          factKey,
-        }),
-      });
-      if (!r.ok) throw Error();
-      const reply = await r.json();
-      if (!ctrl.signal.aborted) setSmart(reply);
-    } catch {
-      if (!ctrl.signal.aborted) setSmart({ error: true });
+      const value = await request(ctrl.signal);
+      if (!ctrl.signal.aborted) onDone(value);
+    } catch (error) {
+      if (!ctrl.signal.aborted) onFail(error);
     } finally {
       if (current.current === ctrl) {
         current.current = null;
@@ -707,6 +771,88 @@ export default function AtlasHome({
       }
     }
   }
+
+  function showCount(answer: CountAnswer, keep?: string[]) {
+    const items = answer.items.map((row) => row.item);
+    const shown = keep
+      ? [...keep, ...items.filter((item) => !keep.includes(item))]
+      : items;
+    setReply(answer);
+    setContext({ prior: answer.id ?? undefined, shown });
+  }
+
+  async function ask() {
+    const question = term.trim();
+    if (!question || working) return;
+    setSaid(undefined);
+    await run(
+      (signal) =>
+        atlasRequest<Reply | OpinionReply>(
+          "ask",
+          {
+            question,
+            source,
+            kind,
+            tag,
+            factKey,
+            local: local || !ai?.enabled,
+            requestId: crypto.randomUUID(),
+            prior: context.prior,
+            // Without an earlier answer, it's about the results on screen.
+            shown: (
+              context.shown ?? results.slice(0, visibleCount).map((r) => r.id)
+            ).slice(0, 200),
+            selected: openId,
+          },
+          signal,
+        ),
+      (answer) => {
+        if (answer.kind === "count") return showCount(answer);
+        if (answer.kind === "opinion") {
+          setSaid(answer);
+          if (!count) setReply(undefined);
+          if (answer.saved) catchUp();
+          return;
+        }
+        setReply(answer);
+        if (answer.records)
+          setContext({ shown: answer.records.map((record) => record.id) });
+      },
+      (error) =>
+        setReply(
+          // Nothing here answers it without an AI, so the matches have to do.
+          error instanceof AtlasRequestError && error.status === 409
+            ? undefined
+            : { error: true },
+        ),
+    );
+  }
+
+  /** Counts again with a changed question, or to catch up with a change. */
+  async function recount(plan: CountPlan, keep?: string[]) {
+    await run(
+      (signal) =>
+        atlasRequest<CountAnswer>(
+          `count&plan=${encodeURIComponent(JSON.stringify(plan))}`,
+          undefined,
+          signal,
+        ),
+      (answer) => showCount(answer, keep),
+      () => setReply({ error: true }),
+    );
+  }
+
+  /** After something changed, with the list keeping the order it had. */
+  function catchUp() {
+    refreshAll();
+    if (count) void recount(count.plan, context.shown);
+  }
+
+  const find = (title: string) => {
+    changeTerm(title);
+    search.current?.focus();
+    search.current?.scrollIntoView({ block: "center" });
+  };
 
   async function organizeOne(evidenceId: number) {
     if (organizingId !== null) return;
@@ -742,12 +888,13 @@ export default function AtlasHome({
     setSource("");
     setFactKey("");
     setStatus("");
+    setOpinion("");
     setSort("relevance");
   }
 
   const showFilterRow =
     moreFilters ||
-    Boolean(tag || source || factKey || status) ||
+    Boolean(tag || source || factKey || status || opinion) ||
     sort !== "relevance";
   const loading = isPending || term.trim() !== query;
   const evidence = smart?.records ?? [];
@@ -772,7 +919,9 @@ export default function AtlasHome({
   );
 
   function changeTerm(value: string) {
-    cancel();
+    // A count stays while a follow-up to it is typed.
+    if (!count || !value) cancel();
+    if (!value) setContext({});
     setTerm(value);
     setLimit(value.trim() ? 20 : 8);
   }
@@ -809,7 +958,10 @@ export default function AtlasHome({
             ref={search}
             maxLength={512}
             onKeyDown={(event) => {
-              if (event.key === "Escape") cancel();
+              if (event.key === "Escape") {
+                cancel();
+                setContext({});
+              }
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void ask();
@@ -851,7 +1003,7 @@ export default function AtlasHome({
                   size="sm"
                   type="button"
                   className="rounded-lg bg-teal-700 text-white hover:bg-teal-800"
-                  disabled={!term.trim() || local}
+                  disabled={!term.trim()}
                   onClick={() => (working ? cancel() : void ask())}
                 >
                   {working ? (
@@ -859,7 +1011,13 @@ export default function AtlasHome({
                   ) : (
                     <Sparkles className="size-4" />
                   )}
-                  {working ? t("atlas.stop") : t("atlas.ask_ai")}
+                  {t(
+                    working
+                      ? "atlas.stop"
+                      : local
+                        ? "atlas.ask_local"
+                        : "atlas.ask_ai",
+                  )}
                 </Button>
                 <button
                   type="button"
@@ -895,8 +1053,32 @@ export default function AtlasHome({
             )}
           </div>
         )}
-        {admin && <AtlasLibrarian userId={userId} onProgress={refreshAll} />}
-        {(working || smart) && (
+        {said && (
+          <AtlasSaid
+            key={said.draft?.requestId ?? said.saved?.requestId}
+            reply={said}
+            onReply={setSaid}
+            onChanged={catchUp}
+          />
+        )}
+        {count && (
+          <article
+            aria-label={t("atlas.answer")}
+            className="rounded-xl border border-teal-600/25 bg-background p-4 text-sm shadow-sm"
+          >
+            <AtlasCount
+              // Paging starts over with another question.
+              key={JSON.stringify(count.plan)}
+              answer={count}
+              shown={context.shown ?? []}
+              busy={working}
+              onPlan={(plan) => void recount(plan)}
+              onChanged={catchUp}
+              onFind={find}
+            />
+          </article>
+        )}
+        {((working && !count) || smart) && (
           <article
             className="space-y-3 rounded-xl border border-teal-600/25 bg-background p-4 text-sm shadow-sm"
             role="status"
@@ -1052,6 +1234,7 @@ export default function AtlasHome({
             )}
           </article>
         )}
+        {admin && <AtlasLibrarian userId={userId} onProgress={refreshAll} />}
       </div>
 
       <div className="space-y-2.5">
@@ -1207,6 +1390,22 @@ export default function AtlasHome({
             )}
             <select
               className={selectCls}
+              aria-label={t("atlas.take.title")}
+              value={opinion}
+              onChange={(e) => {
+                cancel();
+                setOpinion(e.target.value);
+              }}
+            >
+              <option value="">{t("atlas.take.any")}</option>
+              {OPINIONS.map((one) => (
+                <option key={one} value={one}>
+                  {t(`atlas.take.filter_${one}`)}
+                </option>
+              ))}
+            </select>
+            <select
+              className={selectCls}
               aria-label={t("atlas.sort_relevance")}
               value={sort}
               onChange={(e) => {
@@ -1281,6 +1480,9 @@ export default function AtlasHome({
                 setFactKey(factKey === fk ? "" : fk);
               }}
               onUpdated={refreshAll}
+              open={openId === record.id}
+              onOpen={(open) => setOpenId(open ? record.id : undefined)}
+              onFind={find}
             />
           ))}
         </ul>
@@ -1366,6 +1568,9 @@ export default function AtlasHome({
                             </Link>
                           ) : (
                             record.title
+                          )}{" "}
+                          {record.verdict && (
+                            <VerdictChip verdict={record.verdict} />
                           )}
                         </div>
                         {(record.summary || record.why) && (
@@ -1434,6 +1639,22 @@ export default function AtlasHome({
                               variant="ghost"
                               size="icon"
                               className="size-7"
+                              aria-expanded={openId === record.id}
+                              aria-label={`${t("atlas.item.show")}: ${record.title}`}
+                              onClick={() =>
+                                setOpenId(
+                                  openId === record.id ? undefined : record.id,
+                                )
+                              }
+                            >
+                              <PanelBottomOpen className="size-3.5" />
+                            </Button>
+                          )}
+                          {record.evidenceId !== null && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
                               aria-label={`${t("atlas.edit_record")}: ${record.title}`}
                               onClick={() =>
                                 setEditingTableId(
@@ -1449,6 +1670,17 @@ export default function AtlasHome({
                         </div>
                       </td>
                     </tr>
+                    {openId === record.id && record.evidenceId !== null && (
+                      <tr>
+                        <td colSpan={7} className="px-3 pb-3">
+                          <AtlasItem
+                            id={record.id}
+                            onChanged={refreshAll}
+                            onFind={find}
+                          />
+                        </td>
+                      </tr>
+                    )}
                     {editingTableId !== null &&
                       editingTableId === record.evidenceId && (
                         <tr>

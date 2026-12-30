@@ -23,8 +23,10 @@ import { ensureAutoSync, importSingleSource } from "@/server/atlasSync";
 import { z } from "zod";
 
 import { capture } from "@karakeep/db/atlas";
+import { restoreDecision } from "@karakeep/db/atlasBackup";
 import config from "@karakeep/shared/config";
 import { getReadOnlyModeError } from "@karakeep/shared/readOnlyMode";
+import { decisionSchema } from "@karakeep/shared/types/atlasDecisions";
 
 function reply(data: unknown, status = 200) {
   return Response.json(data, {
@@ -63,15 +65,18 @@ async function setup(request: Request) {
           action: z.literal("restore"),
           records: z
             .array(
-              z.strictObject({
-                requestId: z.uuid(),
-                text: z.string().max(32000),
-                why: z.string().max(2000).optional(),
-                source: z.string().min(1).max(128),
-                externalId: z.string().min(1).max(512).optional(),
-                account: z.string().max(128).optional(),
-                createdAt: z.iso.datetime(),
-              }),
+              z.union([
+                decisionSchema,
+                z.strictObject({
+                  requestId: z.uuid(),
+                  text: z.string().max(32000),
+                  why: z.string().max(2000).optional(),
+                  source: z.string().min(1).max(128),
+                  externalId: z.string().min(1).max(512).optional(),
+                  account: z.string().max(128).optional(),
+                  createdAt: z.iso.datetime(),
+                }),
+              ]),
             )
             .min(1)
             .max(100),
@@ -124,8 +129,14 @@ async function setup(request: Request) {
       return reply({ ...starStatus(db.$client, user.id), refused });
     }
     if (body.action === "restore") {
-      for (const { createdAt, ...record } of body.records)
+      for (const line of body.records) {
+        if ("decision" in line) {
+          restoreDecision(db.$client, user.id, line);
+          continue;
+        }
+        const { createdAt, ...record } = line;
         capture(db.$client, user.id, record, createdAt);
+      }
       return reply({ count: body.records.length });
     }
     if (body.action === "import") {

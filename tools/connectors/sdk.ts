@@ -4,7 +4,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export type Row = Record<string, unknown>;
 /** `was` is an ID this item had before, when the service or connector changed it. */
-export type Item = { text: string; externalId: string; was?: string };
+/** What GitHub says about a repository, apart from the text that is saved. */
+export type RepoInfo = { name: string; description?: string; homepage?: string; topics?: string[]; license?: string;
+  language?: string; archived?: boolean; fork?: boolean };
+export type Item = { text: string; externalId: string; was?: string; repo?: RepoInfo };
 export type Host = { get(path: string, query?: Record<string, string>): Promise<unknown> };
 export type Connector = {
   id: string; name: string; version: `${number}.${number}.${number}`; sdk: 1;
@@ -121,20 +124,20 @@ export async function* sync(module: Connector, config: Connection, request = fet
       }
     },
   };
-  for await (const { text, externalId, was } of module.sync(host)) {
+  for await (const { text, externalId, was, repo } of module.sync(host)) {
     config.signal?.throwIfAborted();
     if (!text.trim() || text.length > 65536 || ![externalId, was ?? externalId].every((key) => /^[\w:.-]{1,512}$/.test(key))) throw Error("Invalid record");
-    if (secrets.some(secret => [text, externalId, was ?? ""].some((value) => value.includes(secret)))) throw Error("Credential reflected");
+    if (secrets.some(secret => [text, externalId, was ?? "", JSON.stringify(repo ?? "")].some((value) => value.includes(secret)))) throw Error("Credential reflected");
     if (seen.has(externalId)) continue;
     if (seen.size >= 100000) throw Error("Record limit");
     seen.add(externalId);
-    yield { workspace, source, version: module.version, externalId, was, text, operation: "upsert" as const,
+    yield { workspace, source, version: module.version, externalId, was, repo, text, operation: "upsert" as const,
       observedAt: new Date().toISOString(), provenance: origin, checkpoint: seen.size };
   }
 }
 
 export async function run(module: Connector, config: Connection) {
-  for await (const { text, source, externalId, was } of sync(module, config)) {
-    if (!process.stdout.write(JSON.stringify({ text, source, externalId, was }) + "\n")) await once(process.stdout, "drain");
+  for await (const { text, source, externalId, was, repo } of sync(module, config)) {
+    if (!process.stdout.write(JSON.stringify({ text, source, externalId, was, repo }) + "\n")) await once(process.stdout, "drain");
   }
 }

@@ -3,6 +3,7 @@ import {
   ArrowDownUp,
   BarChart3,
   BookOpen,
+  Combine,
   CreditCard,
   DatabaseBackup,
   HardDrive,
@@ -82,6 +83,11 @@ export function settingsNavGroups(t: TFunction): SectionNavGroup[] {
           name: t("settings.import.import_export"),
           icon: <ArrowDownUp className="size-4" />,
           path: "/settings/import",
+        },
+        {
+          name: t("atlas.org.title"),
+          icon: <Combine className="size-4" />,
+          path: "/settings/organisation",
         },
         {
           name: t("settings.backups.page_title"),

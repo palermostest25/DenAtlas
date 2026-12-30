@@ -8,11 +8,15 @@ import {
   syncKarakeepBookmarks,
   undo,
 } from "@karakeep/db/atlas";
+import { recordSync } from "@karakeep/db/atlasCount";
+import { refreshItems } from "@karakeep/db/atlasItems";
+import logger from "@karakeep/shared/logger";
 
 import { startLibrarian } from "./atlasLibrarian";
 import { isSlot } from "./atlasModels";
 import { readSource, routing, settings } from "./atlasSetup";
 import type { Provider } from "./atlasSetup";
+import { enrichRepos, saveRepoInfo } from "./atlasRepos";
 import { starSaved } from "./atlasStars";
 import { DONE_TODOS, doneTodos } from "./atlasTodoist";
 
@@ -188,8 +192,9 @@ export async function saveItems(
 ) {
   const replaced = replacedIds(db, owner, items);
   const counts = { total: items.length, added: 0, updated: 0 };
-  for (const { was, savedAt, ...item } of items) {
+  for (const { was, savedAt, repo, ...item } of items) {
     try {
+      if (repo) saveRepoInfo(db, owner, item.externalId.split(":")[1], repo);
       const result = syncCapture(
         db,
         owner,
@@ -275,10 +280,62 @@ export async function importSingleSource(
 ) {
   const value = settings(owner)[name];
   if (!value || isSlot(name)) throw Error("Connection not found");
-  if (name === "todoist") return saveDoneTodos(db, owner, signal);
   const { prefs } = routing(owner);
-  const items = await readSource(name, value, signal, prefs.probeWebUi);
-  return saveItems(db, owner, items);
+  try {
+    if (name === "todoist") {
+      const counts = await saveDoneTodos(db, owner, signal);
+      noteCoverage(db, owner, name, []);
+      return counts;
+    }
+    const items = await readSource(name, value, signal, prefs.probeWebUi);
+    const counts = await saveItems(db, owner, items);
+    noteCoverage(db, owner, name, items);
+    return counts;
+  } catch (error) {
+    // What it reported before stays, only marked as old.
+    const source = `${name}:primary`;
+    const scopes = db
+      .prepare(
+        "SELECT scope,label FROM atlasSyncs WHERE owner=? AND (scope=? OR scope GLOB ?)",
+      )
+      .all(owner, source, `${source}/*`) as { scope: string; label: string }[];
+    for (const { scope, label } of scopes)
+      recordSync(db, owner, scope, label, { problem: "unreachable" });
+    throw error;
+  }
+}
+
+/** Notes what was read just now. Arcane speaks for each of its hosts. */
+function noteCoverage(
+  db: Connection,
+  owner: string,
+  name: Provider,
+  items: SourceItem[],
+) {
+  const source = `${name}:primary`;
+  const read =
+    name === "arcane"
+      ? items
+          .filter((item) => item.externalId.startsWith("agent:"))
+          .map((item) => ({
+            scope: `${source}/${item.externalId.slice("agent:".length)}`,
+            label: item.text
+              .split("\n")[0]
+              .replace(/https?:\/\/\S+/, "")
+              .trim(),
+            problem: /^Disconnected$/m.test(item.text) ? "offline" : null,
+          }))
+      : [{ scope: source, label: name, problem: null }];
+  for (const { scope, label, problem } of read)
+    recordSync(db, owner, scope, label || name, { problem });
+  // For a service connected long ago, what came in the first hour was there
+  // already. Whatever turned up later was deployed since.
+  db.prepare(
+    `UPDATE atlasSyncs SET firstOkAt=min(firstOkAt,coalesce((
+       SELECT strftime('%Y-%m-%dT%H:%M:%fZ',min(createdAt),'+1 hour') FROM atlasReceipts
+       WHERE owner=atlasSyncs.owner AND source=?),firstOkAt))
+     WHERE owner=? AND firstOkAt=okAt AND (scope=? OR scope GLOB ?)`,
+  ).run(source, owner, source, `${source}/*`);
 }
 
 export async function syncAllSources(
@@ -330,6 +387,7 @@ export async function syncAllSources(
     }
 
     void starSaved(db, owner);
+    void enrichRepos(db, owner);
 
     entry.state.results = results;
     entry.state.lastRunAt = new Date().toISOString();
@@ -382,6 +440,16 @@ export function ensureAutoSync(db: Connection, owner: string) {
   return entry.state;
 }
 
+/** Works out what each copy is after an update, without holding others up. */
+async function catchUp(db: Connection, owner: string) {
+  try {
+    while (refreshItems(db, owner, 200)) await setImmediate();
+  } catch (error) {
+    // The next change picks up where this stopped.
+    logger.warn(`[atlas] Looking through saved items stopped: ${error}`);
+  }
+}
+
 export function syncStatus(db: Connection, owner: string): SyncState {
   return ensureAutoSync(db, owner);
 }
@@ -391,12 +459,22 @@ export function bootstrapAutoSync(db: Connection) {
   if (g.__atlasAutoSyncBootstrapped) return;
   g.__atlasAutoSyncBootstrapped = true;
   try {
+    const owners = db
+      .prepare("SELECT DISTINCT owner FROM atlasMembers WHERE stale=1")
+      .all() as { owner: string }[];
+    for (const { owner } of owners) void catchUp(db, owner);
     const admins = db
       .prepare("SELECT id FROM user WHERE role = 'admin'")
       .all() as { id: string }[];
     for (const admin of admins) {
       try {
-        ensureAutoSync(db, admin.id);
+        const { intervalHours } = ensureAutoSync(db, admin.id);
+        // Until something was read, nothing can be said about what runs.
+        const read = db
+          .prepare("SELECT 1 FROM atlasSyncs WHERE owner=? LIMIT 1")
+          .get(admin.id);
+        if (intervalHours && !read)
+          setTimeout(() => void syncAllSources(db, admin.id), 60_000).unref();
       } catch {
         // Ignore users without initialized settings
       }

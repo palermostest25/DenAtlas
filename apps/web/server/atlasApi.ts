@@ -15,12 +15,28 @@ import {
   structureSingleEvidence,
 } from "@/server/atlasIngest";
 import {
+  answerCount,
+  askCount,
+  contextSchema,
+  converse,
+  itemDetail,
+  markItem,
+  markSchema,
+  organise,
+  organiseSchema,
+  organisationView,
+  reopenCount,
+  suggestOpinion,
+} from "@/server/atlasConverse";
+import type { Asker } from "@/server/atlasConverse";
+import {
   librarianStatus,
   startLibrarian,
   stopLibrarian,
 } from "@/server/atlasLibrarian";
 import { route, sensitive } from "@/server/atlasModels";
 import type { Options } from "@/server/atlasModels";
+import { planSchema } from "@/server/atlasQuestions";
 import {
   isAllowedOrigin,
   routing,
@@ -62,6 +78,14 @@ import {
   unindexedEvidence,
 } from "@karakeep/db/atlas";
 import type { AtlasRecord, AtlasStatus } from "@karakeep/db/atlas";
+import type { Share } from "@karakeep/db/atlasItems";
+import { dressRecords, possibleInstances } from "@karakeep/db/atlasProjects";
+import type { ItemRecord } from "@karakeep/db/atlasProjects";
+import {
+  ConflictError,
+  NoSuchItemError,
+  OPINION_FILTERS,
+} from "@karakeep/db/atlasStatements";
 import serverConfig from "@karakeep/shared/config";
 import { getReadOnlyModeError } from "@karakeep/shared/readOnlyMode";
 import { apiKeyScopesGrantScope } from "@karakeep/shared/types/apiKeys";
@@ -268,7 +292,7 @@ function listParam(params: URLSearchParams, name: string, max = 10) {
     .slice(0, max);
 }
 
-function toRichCitation(item: AtlasRecord, compactId = false): RichCitation {
+function toRichCitation(item: ItemRecord, compactId = false): RichCitation {
   return {
     id: compactId && item.receiptId ? item.receiptId + ":" + item.id : item.id,
     title: item.title.slice(0, 160),
@@ -281,13 +305,50 @@ function toRichCitation(item: AtlasRecord, compactId = false): RichCitation {
     summary: item.summary.slice(0, 400) || undefined,
     tags: item.tags.length ? item.tags.slice(0, 10) : undefined,
     facts: Object.keys(item.facts).length ? item.facts : undefined,
+    opinion:
+      item.verdict || item.words?.length
+        ? {
+            verdict: item.verdict ?? null,
+            words: (item.words ?? [])
+              .slice(0, 3)
+              .map((words) => words.slice(0, 300)),
+          }
+        : undefined,
   };
+}
+
+const RECOMMENDING =
+  /\b(?:recommend|suggest|should i (?:use|try|get|pick|install)|what (?:can|could|should) i (?:use|try)|(?:best|good) .+ (?:for|to))\b/i;
+const ANY_OPINION =
+  /\b(?:include|show) every ?thing\b|\bignor\w+ (?:my )?(?:preferences|ratings|opinions)\b/i;
+
+/** Puts favourites first and leaves out what they disliked, if it's advice. */
+function byLiking(records: ItemRecord[], question: string) {
+  if (!RECOMMENDING.test(question) || ANY_OPINION.test(question))
+    return records;
+  const rank = (record: ItemRecord) =>
+    ["meh", null, "like", "love"].indexOf(
+      record.verdict === "mixed" ? null : (record.verdict ?? null),
+    );
+  return records
+    .filter((record) => record.verdict !== "dislike")
+    .sort((a, b) => rank(b) - rank(a));
+}
+
+function safeJson(text: string | null | undefined): unknown {
+  try {
+    return JSON.parse(text ?? "");
+  } catch {
+    return undefined;
+  }
 }
 
 /** Serves one Atlas request for an already authenticated caller. */
 export async function handleAtlasRequest(
   request: Request,
   { auth, user, db }: Context,
+  /** What the caller may see of connected services. The owner sees it all. */
+  share: Share = "all",
 ) {
   if (
     !user ||
@@ -305,11 +366,21 @@ export async function handleAtlasRequest(
   const importAction = url.searchParams.has("import");
   if (importAction && auth.type !== "session")
     return reply({ error: "Session required." }, 403);
+  const count = url.searchParams.get("count");
+  const itemId = url.searchParams.get("item");
+  const marking = url.searchParams.has("mark");
+  const organisation = url.searchParams.has("organisation");
   if (
-    (home || organizeAction || librarian || todoAction) &&
+    ((home && read) || organizeAction || librarian || todoAction) &&
     user.role !== "admin"
   )
     return reply({}, 403);
+  const asker: Asker = {
+    db: db.$client,
+    owner: user.id,
+    share,
+    frozen: !!getReadOnlyModeError(serverConfig),
+  };
   const assistant = url.searchParams.has("conversation");
   if (assistant && auth.type !== "session")
     return reply({ error: "Session required." }, 403);
@@ -329,6 +400,44 @@ export async function handleAtlasRequest(
   if (read) {
     if (todoAction)
       return handleTodos(user.id, "GET", url.searchParams, undefined);
+    if (itemId !== null) {
+      const detail = itemDetail(asker, itemId.slice(0, 128));
+      return detail ? reply(detail) : reply({ error: "Not found." }, 404);
+    }
+    if (organisation) return reply(organisationView(asker));
+    if (url.searchParams.has("instances"))
+      return reply({
+        instances:
+          share === "all"
+            ? possibleInstances(
+                db.$client,
+                user.id,
+                (url.searchParams.get("instances") ?? "").slice(0, 80),
+              )
+            : [],
+      });
+    if (count !== null) {
+      if (count) {
+        const again = await reopenCount(asker, count.slice(0, 64));
+        return again ? reply(again) : reply({ error: "Ask again." }, 404);
+      }
+      const question = url.searchParams.get("question")?.trim().slice(0, 512);
+      if (question) {
+        const answer = await askCount(
+          asker,
+          question,
+          url.searchParams.get("prior")?.slice(0, 64),
+        );
+        return answer
+          ? reply(answer)
+          : reply({ error: "That isn’t a question this can count." }, 422);
+      }
+      const plan = planSchema.safeParse(
+        safeJson(url.searchParams.get("plan")?.slice(0, 4000)),
+      );
+      if (!plan.success) return reply({ error: "Invalid question." }, 400);
+      return reply(await answerCount(asker, plan.data));
+    }
     if (home) {
       const { targets, prefs } = routing(user.id);
       return reply({
@@ -405,7 +514,10 @@ export async function handleAtlasRequest(
       Number.isFinite(offsetParam) && offsetParam >= 0
         ? Math.min(10000, Math.round(offsetParam))
         : 0;
+    const opinions = listParam(url.searchParams, "opinion");
     const result = queryDatabase(db.$client, user.id, {
+      opinions: OPINION_FILTERS.filter((one) => opinions.includes(one)),
+      share,
       q: query,
       kinds,
       tags,
@@ -419,7 +531,7 @@ export async function handleAtlasRequest(
       offset,
     });
     return reply({
-      records: result.records,
+      records: dressRecords(db.$client, user.id, result.records, share),
       totalMatched: result.totalMatched,
     });
   }
@@ -450,6 +562,20 @@ export async function handleAtlasRequest(
 
     if (todoAction)
       return await handleTodos(user.id, request.method, url.searchParams, body);
+
+    if (marking) {
+      const detail = markItem(
+        asker,
+        markSchema.parse(body),
+        auth.type === "apiKey" ? "app" : "web",
+      );
+      return detail ? reply(detail) : reply({ error: "Not found." }, 404);
+    }
+
+    if (organisation) {
+      const outcome = organise(asker, organiseSchema.parse(body));
+      return reply({ ...organisationView(asker), outcome });
+    }
 
     if (request.method === "PATCH") {
       const parsed = patchSchema.parse(body);
@@ -701,7 +827,16 @@ export async function handleAtlasRequest(
     }
 
     if (home) {
-      const { question, source, kind, tag, factKey, expand } = z
+      const {
+        question,
+        source,
+        kind,
+        tag,
+        factKey,
+        expand,
+        local,
+        ...context
+      } = z
         .strictObject({
           question: z.string().trim().min(1).max(512),
           source: z.string().max(128).default(""),
@@ -709,11 +844,23 @@ export async function handleAtlasRequest(
           tag: z.string().max(40).default(""),
           factKey: z.string().max(40).default(""),
           expand: z.boolean().default(true),
+          /** Nothing may leave this server. */
+          local: z.boolean().default(false),
+          ...contextSchema.shape,
         })
         .parse(body);
+      if (sensitive(question)) return reply({ blocked: true });
+      // Exact counts and opinions don't need an AI, so they work without one.
+      const direct = await converse(
+        asker,
+        question,
+        context,
+        !!(source || kind || tag || factKey),
+      );
+      if (direct) return reply(direct);
+      if (user.role !== "admin" || local) return reply({}, 409);
       const { targets, prefs } = routing(user.id);
       if (!prefs.home || !targets.length) return reply({}, 409);
-      if (sensitive(question)) return reply({ blocked: true });
       const signal = AbortSignal.any([
         request.signal,
         AbortSignal.timeout(85000),
@@ -761,6 +908,20 @@ export async function handleAtlasRequest(
           ...planner,
           ...(await changeTodos(user.id, plan.todo, question)),
         });
+      if (plan?.opinion) {
+        const suggested = suggestOpinion(
+          asker,
+          question,
+          plan.opinion,
+          context,
+        );
+        if (suggested) return reply({ ...planner, ...suggested });
+      }
+      if (plan?.inventory)
+        return reply({
+          ...planner,
+          ...(await answerCount(asker, plan.inventory)),
+        });
       if (plan?.todo) {
         const found = await planTodos(user.id, plan.todo);
         const records = found.todos
@@ -785,6 +946,8 @@ export async function handleAtlasRequest(
       }
 
       const baseFilters = {
+        // Left out before anything is grouped, so nothing shows through.
+        share: prefs.scope,
         kinds: kind ? [kind] : [],
         tags: tag ? [tag] : [],
         sources: source ? [source] : [],
@@ -802,6 +965,7 @@ export async function handleAtlasRequest(
               : plan.sources,
             factKey: baseFilters.factKey || plan.factKey,
             factValue: baseFilters.factKey ? "" : plan.factValue,
+            share: prefs.scope,
             limit: 30,
           })
         : { records: [], totalMatched: 0 };
@@ -867,7 +1031,18 @@ export async function handleAtlasRequest(
       const relatedTodos = related
         .map(({ todo }) => todoRecord(todo))
         .filter((item) => visibleToAi(item, prefs.scope));
-      const records = [...[...pool.values()].slice(0, shown), ...relatedTodos];
+      const records: ItemRecord[] = [
+        ...byLiking(
+          dressRecords(
+            db.$client,
+            user.id,
+            [...pool.values()],
+            prefs.scope,
+          ).filter((item) => visibleToAi(item, prefs.scope)),
+          question,
+        ).slice(0, shown),
+        ...relatedTodos,
+      ];
       const citations = records.map((item) => toRichCitation(item, false));
       const dbMeta = {
         totalInDb: catalog.totalRecords,
@@ -1015,6 +1190,10 @@ export async function handleAtlasRequest(
   } catch (error) {
     // Only the Ask box gets here, and it shows the answer as it is.
     if (error instanceof TodoistError) return reply({ answer: error.message });
+    if (error instanceof ConflictError)
+      return reply({ error: error.message, revision: error.revision }, 409);
+    if (error instanceof NoSuchItemError)
+      return reply({ error: error.message }, 404);
     if (error instanceof CaptureError)
       return reply({ error: error.message }, 400);
     if (error instanceof SyntaxError || error instanceof z.ZodError)

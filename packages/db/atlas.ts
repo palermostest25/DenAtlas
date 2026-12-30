@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 
+import { GONE, ITEM, refreshItems, visibleSql } from "./atlasItems";
+import type { Share } from "./atlasItems";
+import { trimLink } from "./atlasLinks";
+import { opinionSql, VERDICTS } from "./atlasStatements";
+import type { OpinionFilter } from "./atlasStatements";
+
 type Connection = Pick<Database.Database, "prepare" | "exec">;
 
 export const ATLAS_KINDS = [
@@ -89,6 +95,10 @@ export interface DatabaseQuery {
   includeBookmarks?: boolean;
   limit?: number;
   offset?: number;
+  /** Leaves out what the owner doesn't share with whoever is asking. */
+  share?: Share;
+  /** Only what the owner thinks this of. */
+  opinions?: OpinionFilter[];
 }
 
 export interface FacetCount {
@@ -124,21 +134,6 @@ function canonical(raw: string) {
     .filter((part) => !/^(utm_[a-z]+|gclid|fbclid)=/i.test(part));
   url.search = params.join("&");
   return url.href;
-}
-
-/** Drops what Markdown or a sentence left at the end of a link. */
-export function trimLink(raw: string) {
-  let url = raw;
-  while (url) {
-    const last = url[url.length - 1];
-    const open = { ")": "(", "]": "[", "}": "{" }[last];
-    const stray = open
-      ? url.split(last).length > url.split(open).length
-      : /[.,;!*>'"`]/.test(last);
-    if (!stray) break;
-    url = url.slice(0, -1);
-  }
-  return url;
 }
 
 export function normalizeKind(raw?: string | null, hasUrl = false): AtlasKind {
@@ -357,6 +352,7 @@ export function capture(
         );
     }
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return { receiptId, tasks, count: entries.size };
   } catch (error) {
     db.exec("ROLLBACK");
@@ -410,8 +406,6 @@ function syncedCopies(db: Connection, owner: string, receipt: string) {
   }));
 }
 
-const MISSING = /(?:^|\n)Not found since \d{4}-\d{2}-\d{2}$/;
-
 /**
  * Notes that a connected service stopped reporting an item, so it no longer
  * reads as if it's still running. syncCapture() takes the note away again when
@@ -430,7 +424,7 @@ export function markMissing(
       "SELECT id,raw FROM atlasReceipts WHERE owner=? AND source=? AND externalId=?",
     )
     .all(owner, source, externalId) as { id: string; raw: string }[];
-  const present = copies.filter((copy) => !MISSING.test(copy.raw));
+  const present = copies.filter((copy) => !GONE.test(copy.raw));
   if (!present.length) return false;
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -467,6 +461,7 @@ export function markMissing(
       }
     }
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return true;
   } catch (error) {
     db.exec("ROLLBACK");
@@ -524,12 +519,29 @@ export function syncCapture(
   const { entries, tasks } = extract(owner, input);
   const known = new Set(kept.raw.split("\n"));
   const hasNews =
-    MISSING.test(kept.raw) ||
+    GONE.test(kept.raw) ||
     input.text.split("\n").some((line) => !known.has(line));
 
   db.exec("BEGIN IMMEDIATE");
   try {
     const previous = copies.map((copy) => syncedCopies(db, owner, copy.id));
+    // What the owner said about an older copy, and its project, stay.
+    for (const [old] of previous.slice(1))
+      if (old && previous[0].length) {
+        db.prepare(
+          "UPDATE atlasStatements SET evidenceId=?,entity=? WHERE evidenceId=? AND owner=?",
+        ).run(
+          previous[0][0].evidenceId,
+          previous[0][0].entity,
+          old.evidenceId,
+          owner,
+        );
+        db.prepare(
+          `UPDATE atlasMembers SET (projectId,reason,confirmed)=(
+             SELECT projectId,reason,confirmed FROM atlasMembers WHERE evidenceId=?)
+           WHERE evidenceId=? AND projectId IS NULL`,
+        ).run(old.evidenceId, previous[0][0].evidenceId);
+      }
     for (const copy of older)
       db.prepare("DELETE FROM atlasReceipts WHERE owner=? AND id=?").run(
         owner,
@@ -580,16 +592,11 @@ export function syncCapture(
         own?.record ??
         records[0];
       let evidenceId = own?.evidenceId;
-      if (evidenceId && record) {
+      if (evidenceId)
         db.prepare(
           "UPDATE atlasEvidence SET entity=?,title=?,url=?,body=? WHERE evidenceId=? AND owner=?",
         ).run(entity, entry.title, entry.url, entry.body, evidenceId, owner);
-      } else {
-        // Inserting is what puts an item without a record in the index.
-        if (evidenceId)
-          db.prepare(
-            "DELETE FROM atlasEvidence WHERE evidenceId=? AND owner=?",
-          ).run(evidenceId, owner);
+      else
         evidenceId = Number(
           db
             .prepare(
@@ -598,7 +605,6 @@ export function syncCapture(
             .run(owner, kept.id, entity, entry.title, entry.url, entry.body)
             .lastInsertRowid,
         );
-      }
       if (record)
         writeStructureTx(
           db,
@@ -618,6 +624,7 @@ export function syncCapture(
         );
     }
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return kept.raw === input.text ? "unchanged" : "updated";
   } catch (error) {
     db.exec("ROLLBACK");
@@ -659,6 +666,72 @@ export function receiptEntries(
   };
 }
 
+export interface TagRule {
+  tag: string;
+  /** The tag to use instead, itself to keep it, or null to leave it out. */
+  becomes: string | null;
+}
+
+export function tagRules(db: Connection, owner: string) {
+  return db
+    .prepare("SELECT tag,becomes FROM atlasTagRules WHERE owner=? ORDER BY tag")
+    .all(owner) as TagRule[];
+}
+
+/** Applies what the owner decided about tags to whatever is written. */
+function ruledTags(
+  db: Connection,
+  owner: string,
+  tags: string[],
+  byHand: boolean,
+) {
+  const rules = new Map(
+    tagRules(db, owner).map(({ tag, becomes }) => [tag, becomes]),
+  );
+  return [
+    ...new Set(
+      tags.flatMap((tag) => {
+        const becomes = rules.get(tag);
+        // A tag the owner types is one they want.
+        return becomes === null && !byHand ? [] : (becomes ?? tag);
+      }),
+    ),
+  ];
+}
+
+/** Remembers a decision about a tag, and applies it to what's saved. */
+export function setTagRule(
+  db: Connection,
+  owner: string,
+  rawTag: string,
+  becomes: string | null | undefined,
+) {
+  const tag = normalizeTag(rawTag);
+  const target = becomes && normalizeTag(becomes);
+  if (!tag || target === "") return 0;
+  if (target === undefined) {
+    db.prepare("DELETE FROM atlasTagRules WHERE owner=? AND tag=?").run(
+      owner,
+      tag,
+    );
+    return 0;
+  }
+  // Following one rule has to be enough.
+  if (target && target !== tag) {
+    db.prepare(
+      "UPDATE atlasTagRules SET becomes=? WHERE owner=? AND becomes=?",
+    ).run(target, owner, tag);
+    db.prepare(
+      "DELETE FROM atlasTagRules WHERE owner=? AND tag=? AND becomes IS NOT tag",
+    ).run(owner, target);
+  }
+  db.prepare(
+    `INSERT INTO atlasTagRules(owner,tag,becomes) VALUES (?,?,?)
+     ON CONFLICT(owner,tag) DO UPDATE SET becomes=excluded.becomes`,
+  ).run(owner, tag, target);
+  return target === tag ? 0 : renameTags(db, owner, { [tag]: target });
+}
+
 function writeStructureTx(
   db: Connection,
   owner: string,
@@ -677,7 +750,12 @@ function writeStructureTx(
     .replace(/\s+/g, " ")
     .slice(0, 600);
   const safeSummary = CREDENTIAL_RE.test(summary) ? "" : summary;
-  const tags = sanitizeTags(input.tags);
+  const tags = ruledTags(
+    db,
+    owner,
+    sanitizeTags(input.tags),
+    input.status === "edited",
+  );
   const facts = sanitizeFacts(input.facts);
   const keywords = sanitizeKeywords(input.keywords);
   const status: AtlasStatus = input.status ?? "indexed";
@@ -770,6 +848,7 @@ export function saveStructure(
       now,
     );
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return getEvidenceById(db, owner, evidenceId);
   } catch (error) {
     db.exec("ROLLBACK");
@@ -861,6 +940,7 @@ export function splitNoteReceipt(
       );
     }
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return ids
       .map((id) => getEvidenceById(db, owner, id))
       .filter((row): row is AtlasRecord => !!row);
@@ -1016,6 +1096,11 @@ function hydrateRow(row: RawAtlasRow): AtlasRecord {
   };
 }
 
+/** How many copies the item of `evidence` and `m` has. */
+const COPIES = `CASE WHEN m.projectId IS NULL
+  THEN (SELECT count(*) FROM atlasEvidence other WHERE other.owner=evidence.owner AND other.entity=evidence.entity)
+  ELSE (SELECT count(*) FROM atlasMembers other WHERE other.projectId=m.projectId) END`;
+
 export function getEvidenceById(
   db: Connection,
   owner: string,
@@ -1023,11 +1108,11 @@ export function getEvidenceById(
 ) {
   const row = db
     .prepare(
-      `SELECT evidence.entity id,evidence.evidenceId,
+      `SELECT coalesce(m.projectId,evidence.entity) id,evidence.evidenceId,
         coalesce(rec.title,evidence.title) title,
         evidence.url,evidence.body text,
         receipt.source,receipt.createdAt,receipt.why,receipt.id receiptId,
-        (SELECT count(*) FROM atlasEvidence other WHERE other.owner=evidence.owner AND other.entity=evidence.entity) observations,
+        ${COPIES} observations,
         coalesce(rec.kind, CASE WHEN evidence.url IS NOT NULL THEN 'link' ELSE 'note' END) kind,
         coalesce(rec.summary,'') summary,
         coalesce(rec.tagsJson,'[]') tagsJson,
@@ -1036,6 +1121,7 @@ export function getEvidenceById(
         coalesce(rec.status,'raw') status,
         rec.aiModel
        FROM atlasEvidence evidence
+       JOIN atlasMembers m ON m.evidenceId=evidence.evidenceId
        JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
        LEFT JOIN atlasRecords rec ON rec.evidenceId=evidence.evidenceId AND rec.owner=evidence.owner
        WHERE evidence.owner=? AND evidence.evidenceId=?`,
@@ -1053,8 +1139,8 @@ export function databaseCatalog(
     .prepare(
       `SELECT
         count(*) totalEvidence,
-        count(DISTINCT entity) totalEntities
-       FROM atlasEvidence WHERE owner=?`,
+        count(DISTINCT ${ITEM}) totalEntities
+       FROM atlasEvidence e JOIN atlasMembers m ON m.evidenceId=e.evidenceId WHERE e.owner=?`,
     )
     .get(owner) as { totalEvidence: number; totalEntities: number };
 
@@ -1077,8 +1163,9 @@ export function databaseCatalog(
   const atlasKinds = db
     .prepare(
       `SELECT coalesce(rec.kind, CASE WHEN e.url IS NOT NULL THEN 'link' ELSE 'note' END) name,
-        count(DISTINCT e.entity) count
+        count(DISTINCT ${ITEM}) count
        FROM atlasEvidence e
+       JOIN atlasMembers m ON m.evidenceId=e.evidenceId
        LEFT JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
        WHERE e.owner=?
        GROUP BY name`,
@@ -1101,8 +1188,9 @@ export function databaseCatalog(
   const sourceMap = new Map<string, number>();
   const atlasSources = db
     .prepare(
-      `SELECT r.source name, count(DISTINCT e.entity) count
+      `SELECT r.source name, count(DISTINCT ${ITEM}) count
        FROM atlasEvidence e
+       JOIN atlasMembers m ON m.evidenceId=e.evidenceId
        JOIN atlasReceipts r ON r.id=e.receipt AND r.owner=e.owner
        WHERE e.owner=?
        GROUP BY r.source`,
@@ -1245,7 +1333,8 @@ export function queryDatabase(
     .join(" OR ");
   const match = `tenant:"${Buffer.from(owner).toString("hex")}" AND {title summary tags keywords facts body why source kind}:(${search})`;
 
-  const where: string[] = ["evidence.owner=?"];
+  const share = input.share ?? "all";
+  const where: string[] = ["evidence.owner=?", visibleSql(share, "receipt")];
   const params: (string | number)[] = [owner];
   if (search) {
     where.push("atlasIndex MATCH ?");
@@ -1287,8 +1376,16 @@ export function queryDatabase(
     if (factValue) params.push(`%${factValue}%`);
   }
 
+  const opinions = input.opinions ?? [];
+  let verdicts = "";
+  if (opinions.length) {
+    verdicts = `WITH ${VERDICTS} `;
+    where.push(opinionSql(opinions, "coalesce(m.projectId,evidence.entity)"));
+  }
+
   const scanCap = Math.max(160, offset + limit + 60);
   const from = `FROM ${search ? "atlasIndex JOIN atlasEvidence evidence ON evidence.rowid=atlasIndex.rowid" : "atlasEvidence evidence"}
+       JOIN atlasMembers m ON m.evidenceId=evidence.evidenceId
        JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
        LEFT JOIN atlasRecords rec ON rec.evidenceId=evidence.evidenceId AND rec.owner=evidence.owner
        WHERE ${where.join(" AND ")}`;
@@ -1302,13 +1399,14 @@ export function queryDatabase(
         title: "title COLLATE NOCASE",
         observations: `observations DESC, ${newest}`,
       }[sort];
+  const named = verdicts ? [{ owner }] : [];
   const atlasRows = db
     .prepare(
-      `SELECT evidence.entity id,evidence.evidenceId,
+      `${verdicts}SELECT coalesce(m.projectId,evidence.entity) id,evidence.evidenceId,
         coalesce(rec.title,evidence.title) title,
         evidence.url,evidence.body text,
         receipt.source,receipt.createdAt,receipt.why,receipt.id receiptId,
-        (SELECT count(*) FROM atlasEvidence other WHERE other.owner=evidence.owner AND other.entity=evidence.entity) observations,
+        ${COPIES} observations,
         coalesce(rec.kind, CASE WHEN evidence.url IS NOT NULL THEN 'link' ELSE 'note' END) kind,
         coalesce(rec.summary,'') summary,
         coalesce(rec.tagsJson,'[]') tagsJson,
@@ -1320,7 +1418,7 @@ export function queryDatabase(
        ORDER BY ${order}
        LIMIT ?`,
     )
-    .all(...params, scanCap) as RawAtlasRow[];
+    .all(...params, scanCap, ...named) as RawAtlasRow[];
 
   const literal = query.toLowerCase();
   const patterns = expanded.map(
@@ -1390,8 +1488,10 @@ export function queryDatabase(
 
   const bookmarksAllowed =
     includeBookmarks &&
+    share !== "manual" &&
     !factKey &&
     !status &&
+    (!opinions.length || opinions.includes("none")) &&
     (!kinds.length || kinds.includes("bookmark"));
 
   if (bookmarksAllowed) {
@@ -1515,8 +1615,10 @@ export function queryDatabase(
   let totalMatched = all.length;
   if (atlasRows.length === scanCap) {
     const { items } = db
-      .prepare(`SELECT count(DISTINCT evidence.entity) items ${from}`)
-      .get(...params) as { items: number };
+      .prepare(
+        `${verdicts}SELECT count(DISTINCT coalesce(m.projectId,evidence.entity)) items ${from}`,
+      )
+      .get(...params, ...named) as { items: number };
     totalMatched += items - new Set(atlasRows.map((row) => row.id)).size;
   }
   return { records: all.slice(offset, offset + limit), totalMatched };
@@ -1539,10 +1641,11 @@ export function history(db: Connection, owner: string, entity: string) {
   return db
     .prepare(
       `SELECT receipt.id,receipt.source,receipt.externalId,receipt.createdAt,receipt.why,receipt.raw
-    FROM atlasEvidence evidence JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
-    WHERE evidence.owner=? AND evidence.entity=? ORDER BY receipt.createdAt DESC, evidence.rowid DESC LIMIT 50`,
+    FROM atlasEvidence evidence JOIN atlasMembers m ON m.evidenceId=evidence.evidenceId
+    JOIN atlasReceipts receipt ON receipt.id=evidence.receipt AND receipt.owner=evidence.owner
+    WHERE evidence.owner=? AND (evidence.entity=? OR m.projectId=?) ORDER BY receipt.createdAt DESC, evidence.rowid DESC LIMIT 50`,
     )
-    .all(owner, entity);
+    .all(owner, entity, entity);
 }
 
 /** Every capture that holds a copy of this item. */
@@ -1550,17 +1653,23 @@ export function entityReceipts(db: Connection, owner: string, entity: string) {
   return (
     db
       .prepare(
-        "SELECT DISTINCT receipt FROM atlasEvidence WHERE owner=? AND entity=?",
+        `SELECT DISTINCT e.receipt FROM atlasEvidence e
+         JOIN atlasMembers m ON m.evidenceId=e.evidenceId
+         WHERE e.owner=? AND (e.entity=? OR m.projectId=?)`,
       )
-      .all(owner, entity) as { receipt: string }[]
+      .all(owner, entity, entity) as { receipt: string }[]
   ).map((row) => row.receipt);
 }
 
-/** Structure already given to another observation of the same URL or note. */
+/**
+ * Structure already given to another observation of the same URL or note.
+ * What came in after that, such as a new README, isn't covered by it.
+ */
 export function structuredTwin(
   db: Connection,
   owner: string,
   entity: string,
+  evidenceId = 0,
 ): StructureInput | null {
   const row = db
     .prepare(
@@ -1568,9 +1677,11 @@ export function structuredTwin(
        FROM atlasEvidence e
        JOIN atlasRecords rec ON rec.evidenceId=e.evidenceId AND rec.owner=e.owner
        WHERE e.owner=? AND e.entity=? AND rec.status IN ('indexed','edited')
+         AND NOT EXISTS (SELECT 1 FROM atlasRecords own
+           WHERE own.evidenceId=? AND own.aiModel IS NOT NULL AND own.updatedAt>=rec.updatedAt)
        ORDER BY rec.updatedAt DESC LIMIT 1`,
     )
-    .get(owner, entity) as
+    .get(owner, entity, evidenceId) as
     | {
         kind: string;
         title: string;
@@ -1692,6 +1803,7 @@ export function changeItem(
       new Date().toISOString(),
     );
     db.exec("COMMIT");
+    refreshItems(db, owner);
     return true;
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1721,14 +1833,14 @@ export function addContext(
 export function renameTags(
   db: Connection,
   owner: string,
-  mapping: Record<string, string>,
+  mapping: Record<string, string | null>,
   now = new Date().toISOString(),
 ) {
-  const merges = new Map<string, string>();
+  const merges = new Map<string, string | null>();
   for (const [from, to] of Object.entries(mapping)) {
     const a = normalizeTag(from);
-    const b = normalizeTag(to);
-    if (a && b && a !== b) merges.set(a, b);
+    const b = to === null ? null : normalizeTag(to);
+    if (a && b !== "" && a !== b) merges.set(a, b);
   }
   if (!merges.size) return 0;
   const affected = new Set<number>();
@@ -1762,9 +1874,10 @@ export function renameTags(
           }
         | undefined;
       if (!row) continue;
-      const tags = (JSON.parse(row.tagsJson) as string[]).map(
-        (tag) => merges.get(tag) ?? tag,
-      );
+      const tags = (JSON.parse(row.tagsJson) as string[]).flatMap((tag) => {
+        const to = merges.get(tag);
+        return to === null ? [] : (to ?? tag);
+      });
       writeStructureTx(
         db,
         owner,

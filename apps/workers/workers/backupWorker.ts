@@ -12,6 +12,7 @@ import cron from "node-cron";
 import type { ZBackupRequest } from "@karakeep/shared-server";
 import { db } from "@karakeep/db";
 import { exportCaptures } from "@karakeep/db/atlas";
+import { exportDecisions } from "@karakeep/db/atlasBackup";
 import {
   assets,
   AssetTypes,
@@ -424,6 +425,12 @@ async function streamBookmarksToJsonFile(
 /**
  * Creates a zip archive from a JSON file (streaming from disk instead of memory)
  */
+/** What was captured, then what was decided about it, which needs it there. */
+function* personalRecords(userId: string) {
+  yield* exportCaptures(db.$client, userId);
+  yield* exportDecisions(db.$client, userId);
+}
+
 async function createZipArchiveFromFile(
   jsonFilePath: string,
   timestamp: string,
@@ -451,7 +458,7 @@ async function createZipArchiveFromFile(
     const jsonFileName = `karakeep-backup-${timestamp}.json`;
     archive.file(jsonFilePath, { name: jsonFileName });
     if (process.env.DENATLAS_PERSONAL === "true") {
-      const records = Readable.from(exportCaptures(db.$client, userId));
+      const records = Readable.from(personalRecords(userId));
       records.on("error", reject);
       archive.append(records, { name: "denatlas-captures.jsonl" });
     }

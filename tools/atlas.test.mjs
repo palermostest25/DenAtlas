@@ -171,7 +171,13 @@ test("three observations, independent accounts, distinct fragments and forks", (
     "https://github.com/fork/tool",
   ])
     capture(db, "one", { text, requestId: randomUUID() });
-  assert.equal(recall(db, "one", "tool").length, 6);
+  // The repository is one project wherever it was saved from, but a fork isn't.
+  assert.equal(recall(db, "one", "tool").length, 2);
+  assert.equal(
+    db.prepare("SELECT count(DISTINCT entity) total FROM atlasEvidence").get()
+      .total,
+    6,
+  );
 });
 test("credential rejection and inert hostile evidence", () => {
   const db = fixture();

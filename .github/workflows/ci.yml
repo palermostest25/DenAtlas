@@ -177,7 +177,7 @@ jobs:
 
       - name: DenAtlas contracts, migration, recall and recovery
         run: |
-          node --test tools/atlas.test.mjs tools/connectors/*.test.ts
+          node --import tsx --test tools/atlas.test.mjs tools/connectors/*.test.ts
           python3 -B tools/files/test_index.py
           python3 -m venv "$RUNNER_TEMP/atlas"
           source "$RUNNER_TEMP/atlas/bin/activate"

@@ -1,4 +1,4 @@
-import { id, row, rows, text, type Connector, type Host, type Row } from "./sdk.ts";
+import { id, row, rows, text, type Connector, type Host, type RepoInfo, type Row } from "./sdk.ts";
 import { isPrivateLanIpv4, mapWithConcurrency, probeWebUi, type WebUiProbeResult } from "./probe.ts";
 
 function list(value: unknown) {
@@ -20,6 +20,21 @@ function repoText(repo: Row, own: boolean) {
   );
 }
 
+function repoInfo(repo: Row): RepoInfo {
+  const say = (value: unknown, max = 400) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+  const license = repo.license ? say(row(repo.license).spdx_id, 40) : undefined;
+  return {
+    name: String(repo.full_name),
+    description: say(repo.description),
+    homepage: say(repo.homepage),
+    topics: Array.isArray(repo.topics) ? repo.topics.filter((topic) => typeof topic === "string").slice(0, 20) : undefined,
+    license: license === "NOASSERTION" ? undefined : license,
+    language: say(repo.language, 40),
+    archived: repo.archived === true || undefined,
+    fork: repo.fork === true || undefined,
+  };
+}
+
 export const github: Connector = {
   id: "github", name: "GitHub", sdk: 1, version: "1.0.0", resources: ["starred", "repos"],
   origin: "https://api.github.com", auth: "bearer", routes: [/^\/user\/(starred|repos)$/],
@@ -31,7 +46,7 @@ export const github: Connector = {
         const batch = rows(await host.get(`/user/${resource}`, query));
         for (const repo of batch) {
           if (repo.private !== false || repo.visibility === "internal") continue;
-          yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos") };
+          yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos"), repo: repoInfo(repo) };
         }
         if (batch.length < 100) break;
       }
@@ -60,7 +75,7 @@ export function githubUser(username: string, authenticated = false): Connector {
           const batch = rows(await host.get(`/users/${clean}/${resource}`, query));
           for (const repo of batch) {
             if (repo.private === true || repo.visibility === "internal") continue;
-            yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos") };
+            yield { externalId: `${resource}:${id(repo.id)}`, text: repoText(repo, resource === "repos"), repo: repoInfo(repo) };
           }
           if (batch.length < 100) break;
         }

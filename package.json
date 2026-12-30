@@ -13,6 +13,7 @@
     "db:migrate:queue": "pnpm --filter @karakeep/workers run migrate:queue",
     "db:studio": "pnpm --filter @karakeep/db studio",
     "seed:apply": "pnpm --filter @karakeep/seed-snapshot run apply",
+    "seed:atlas": "pnpm --filter @karakeep/seed-snapshot run atlas",
     "seed:snapshot": "pnpm --filter @karakeep/seed-snapshot run snapshot",
     "workers": "pnpm --filter @karakeep/workers run start",
     "web": "pnpm --filter @karakeep/web run dev",

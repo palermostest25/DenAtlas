@@ -594,9 +594,11 @@ describe("apps connected over MCP", () => {
     expect(names((t) => t.annotations.readOnlyHint)).toEqual([
       "search_atlas",
       "get_atlas_item",
+      "count_atlas",
       "atlas_overview",
     ]);
     expect(names((t) => t.annotations.destructiveHint)).toEqual([
+      "rate_atlas_item",
       "edit_atlas_item",
       "delete_atlas_item",
       "organise_atlas",
@@ -686,6 +688,7 @@ describe("apps connected over MCP", () => {
       query: "router",
     });
     expect(found.items).toEqual([]);
-    expect(found.hidden).toContain("1 matches");
+    expect(found.totalMatched).toBe(0);
+    expect(found.hidden).toContain("Evidence to share");
   });
 });

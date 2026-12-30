@@ -1761,6 +1761,9 @@ importers:
 
   tools/seed-snapshot:
     dependencies:
+      '@karakeep/db':
+        specifier: workspace:^0.1.0
+        version: link:../../packages/db
       '@karakeep/shared':
         specifier: workspace:^0.1.0
         version: link:../../packages/shared
@@ -1770,6 +1773,9 @@ importers:
       '@trpc/client':
         specifier: ^11.9.0
         version: 11.9.0(@trpc/server@11.9.0)
+      better-sqlite3:
+        specifier: ^13.0.3
+        version: 13.0.3
       superjson:
         specifier: ^2.2.1
         version: 2.2.1
@@ -1777,6 +1783,9 @@ importers:
       '@karakeep/tsconfig':
         specifier: workspace:^0.1.0
         version: link:../../tooling/typescript
+      '@types/better-sqlite3':
+        specifier: ^7.6.11
+        version: 7.6.13
       oxlint:
         specifier: ^1.87.0
         version: 1.87.0
