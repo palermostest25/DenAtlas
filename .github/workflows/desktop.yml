@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir out
           find target -path '*/release/bundle/*' -type f \
-            \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
+            \( -name 'DenAtlas*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
             -exec cp {} out/ \;
           ls -la out
       # There's no Mac to try it on by hand, so it has to open here.

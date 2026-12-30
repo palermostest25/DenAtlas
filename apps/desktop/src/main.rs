@@ -594,7 +594,9 @@ fn main() {
             drop(set_hotkey(app, &settings::get(app).hotkey));
             let args: Vec<String> = std::env::args().collect();
             let has = |flag: &str| args.iter().any(|arg| arg == flag);
-            if !has("--hidden") || settings::server(app).is_none() {
+            if has("--quick") && settings::server(app).is_some() {
+                toggle_palette(app);
+            } else if !has("--hidden") || settings::server(app).is_none() {
                 window.show()?;
                 window.set_focus()?;
             }
