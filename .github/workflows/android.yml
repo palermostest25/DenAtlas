@@ -23,8 +23,14 @@ jobs:
       - uses: android-actions/setup-android@v3.2.2
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      # The same key every time, so an update installs over the last version.
       - working-directory: apps/android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          DENATLAS_KEYSTORE: ${{ runner.temp }}/denatlas.p12
+          DENATLAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          base64 -d <<< "$KEYSTORE" > "$DENATLAS_KEYSTORE"
           curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp
           /tmp/gradle-8.11.1/bin/gradle :app:assembleRelease :app:bundleRelease --no-daemon

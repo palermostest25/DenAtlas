@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DenAtlas</string>
+    <string name="save_to">Save to DenAtlas</string>
+    <string name="shortcut_ask">Ask</string>
+    <string name="shortcut_save">Save something</string>
+</resources>

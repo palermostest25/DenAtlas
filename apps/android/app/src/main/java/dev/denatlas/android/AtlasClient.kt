@@ -1,5 +1,6 @@
 package dev.denatlas.android
 
+import android.annotation.SuppressLint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -11,13 +12,17 @@ import java.net.URLEncoder
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
+/** The server answered, but not with what was asked for. */
+class ServerException(val status: Int, message: String) : IOException(message)
+
 class AtlasClient(val config: ServerConfig) {
-    private val cookies = linkedMapOf<String, String>()
+    private val cookies = sessions.getOrPut("${config.normalizedAddress} ${config.email}") { ConcurrentHashMap() }
 
     private fun isPrivateIpv4(host: String): Boolean {
         val parts = host.split(".").mapNotNull { it.toIntOrNull() }
@@ -27,13 +32,18 @@ class AtlasClient(val config: ServerConfig) {
             (parts[0] == 172 && parts[1] in 16..31)
     }
 
+    /** Only used for home network addresses, and only when it's switched on. */
     private val lanSslFactory by lazy {
-        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+        @SuppressLint("CustomX509TrustManager")
+        val trustAll = object : X509TrustManager {
+            @SuppressLint("TrustAllX509TrustManager")
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+
+            @SuppressLint("TrustAllX509TrustManager")
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        })
-        SSLContext.getInstance("TLS").apply { init(null, trustAll, SecureRandom()) }.socketFactory
+        }
+        SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trustAll), SecureRandom()) }.socketFactory
     }
 
     private fun openConnection(path: String, method: String, body: String?): HttpURLConnection {
@@ -43,9 +53,10 @@ class AtlasClient(val config: ServerConfig) {
             conn.sslSocketFactory = lanSslFactory
             conn.setHostnameVerifier { hostname, _ -> isPrivateIpv4(hostname) }
         }
+        // HttpURLConnection has no PATCH, and nothing here needs it.
         conn.requestMethod = method
-        conn.connectTimeout = 20_000
-        conn.readTimeout = 90_000
+        conn.connectTimeout = 12_000
+        conn.readTimeout = 95_000
         conn.instanceFollowRedirects = false
         config.origin?.let { conn.setRequestProperty("Origin", it) }
         if (config.authMode == AuthMode.API_KEY) {
@@ -57,127 +68,146 @@ class AtlasClient(val config: ServerConfig) {
             val bytes = body.toByteArray(Charsets.UTF_8)
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("Content-Length", bytes.size.toString())
+            conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
         }
         return conn
     }
 
     private fun saveCookies(conn: HttpURLConnection) {
-        val headers = conn.headerFields["Set-Cookie"] ?: conn.headerFields["set-cookie"] ?: return
+        val headers = conn.headerFields.entries.firstOrNull { it.key.equals("Set-Cookie", true) }?.value ?: return
         for (raw in headers) {
             val first = raw.substringBefore(";")
             val idx = first.indexOf("=")
-            if (idx > 0) {
-                cookies[first.substring(0, idx).trim()] = first.substring(idx + 1).trim()
-            }
+            if (idx > 0) cookies[first.substring(0, idx).trim()] = first.substring(idx + 1).trim()
         }
     }
 
-    private suspend fun requestJson(
-        path: String,
-        method: String = "GET",
-        payload: JSONObject? = null,
-        allowRetryAuth: Boolean = true,
-    ): JSONObject = withContext(Dispatchers.IO) {
+    private suspend fun request(path: String, method: String = "GET", payload: JSONObject? = null): JSONObject =
+        withContext(Dispatchers.IO) {
+            try {
+                send(path, method, payload, config.authMode == AuthMode.PASSWORD)
+            } catch (e: ServerException) {
+                throw e
+            } catch (_: IOException) {
+                throw IOException("Can’t reach your server.")
+            }
+        }
+
+    private fun send(path: String, method: String, payload: JSONObject?, signInAgain: Boolean): JSONObject {
+        val session = cookies.toMap()
         val conn = openConnection(path, method, payload?.toString())
         try {
             val status = conn.responseCode
             saveCookies(conn)
             val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-            if (status == 401 && allowRetryAuth && config.authMode == AuthMode.PASSWORD) {
-                signInInternal()
-                return@withContext requestJson(path, method, payload, false)
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status == 401 && signInAgain) {
+                // Several can find out at once, and one sign-in is enough.
+                synchronized(cookies) { if (cookies.toMap() == session) signInInternal() }
+                return send(path, method, payload, false)
             }
+            val body = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
             if (status !in 200..299) {
-                val err = try {
-                    JSONObject(text).optString("error").ifBlank { JSONObject(text).optString("message") }
-                } catch (_: Exception) {
-                    ""
-                }
-                throw IOException(err.ifBlank { "Server returned HTTP $status" })
+                throw ServerException(
+                    status,
+                    body.text("error") ?: body.text("message") ?: "The server answered with error $status.",
+                )
             }
-            if (text.isBlank()) JSONObject() else JSONObject(text)
+            return body
         } finally {
             conn.disconnect()
         }
     }
 
     private fun signInInternal() {
-        val body = JSONObject()
-            .put("email", config.email.trim())
-            .put("password", config.secret)
+        val body = JSONObject().put("email", config.email.trim()).put("password", config.secret)
         val conn = openConnection("/api/auth/sign-in/email", "POST", body.toString())
         try {
             val status = conn.responseCode
             saveCookies(conn)
-            if (status !in 200..299) {
-                throw IOException("Sign in failed (HTTP $status)")
+            when (status) {
+                in 200..299 -> {}
+                400, 401, 403 -> throw ServerException(401, "Your email or password isn’t right.")
+                429 -> throw ServerException(429, "Too many tries. Wait a minute.")
+                else -> throw ServerException(status, "There’s no DenAtlas server at that address.")
             }
         } finally {
             conn.disconnect()
         }
     }
 
+    /** Checks that this server and sign-in work. */
     suspend fun signIn() = withContext(Dispatchers.IO) {
-        if (config.authMode == AuthMode.API_KEY) {
-            query("", null, null, 1)
-        } else {
-            signInInternal()
-        }
+        if (config.authMode == AuthMode.PASSWORD) signInInternal()
+        query("", null, null, limit = 1)
+        Unit
     }
 
-    suspend fun query(q: String, kind: String?, tag: String?, limit: Int = 50): QueryResponse {
+    private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
+
+    suspend fun query(q: String, kind: String?, tag: String?, opinion: String? = null, limit: Int = 60): QueryResponse {
         val parts = mutableListOf("limit=$limit")
-        if (q.isNotBlank()) parts += "q=${URLEncoder.encode(q.trim(), "UTF-8")}"
-        if (!kind.isNullOrBlank()) parts += "kind=${URLEncoder.encode(kind, "UTF-8")}"
-        if (!tag.isNullOrBlank()) parts += "tag=${URLEncoder.encode(tag, "UTF-8")}"
-        val json = requestJson("/api/atlas?" + parts.joinToString("&"))
-        val recs = parseRecords(json.optJSONArray("records"))
-        return QueryResponse(recs, json.optInt("totalMatched", recs.size))
+        for ((name, value) in listOf("q" to q.trim().take(512), "kind" to kind, "tag" to tag, "opinion" to opinion)) {
+            if (!value.isNullOrBlank()) parts += "$name=${encode(value)}"
+        }
+        val json = request("/api/atlas?" + parts.joinToString("&"))
+        val records = json.optJSONArray("records").each(::AtlasRecord)
+        return QueryResponse(records, json.optInt("totalMatched", records.size))
     }
 
     suspend fun catalog(): AtlasCatalog {
-        val json = requestJson("/api/atlas?catalog")
+        val json = request("/api/atlas?catalog")
         return AtlasCatalog(
-            kinds = parseFacets(json.optJSONArray("kinds")),
-            tags = parseFacets(json.optJSONArray("tags")),
+            json.optInt("totalRecords"),
+            json.optJSONArray("kinds").each { CatalogFacet(it.optString("name"), it.optInt("count")) },
         )
     }
 
-    suspend fun ask(question: String): AskResponse {
-        val json = requestJson(
+    /** What the question is a follow-up to, if anything. */
+    suspend fun ask(question: String, prior: String?, shown: List<String>): Answer = readAnswer(
+        request(
             "/api/atlas?ask",
             "POST",
-            JSONObject().put("question", question.trim()),
-        )
-        return AskResponse(
-            answer = json.optString("answer").ifBlank { null },
-            model = json.optString("model").ifBlank { null },
-            records = parseRecords(json.optJSONArray("records")),
-        )
+            JSONObject()
+                .put("question", question.trim().take(512))
+                .put("requestId", UUID.randomUUID().toString())
+                .put("shown", JSONArray(shown.take(200)))
+                .apply { if (prior != null) put("prior", prior) },
+        ),
+    )
+
+    suspend fun count(plan: JSONObject): Answer = readAnswer(request("/api/atlas?count&plan=${encode(plan.toString())}"))
+
+    suspend fun item(id: String): ItemDetail = ItemDetail.read(request("/api/atlas?item=${encode(id)}"))
+
+    /** Changes what you said or marked. Gives the item back as it was saved, if it's about one. */
+    suspend fun mark(body: JSONObject): ItemDetail? {
+        val json = request("/api/atlas?mark", "POST", body)
+        return if (json.has("record")) ItemDetail.read(json) else null
     }
 
-    suspend fun capture(text: String, why: String?): CaptureReceipt {
-        val body = JSONObject()
-            .put("requestId", UUID.randomUUID().toString())
-            .put("text", text)
+    suspend fun hasTodos(): Boolean = request("/api/atlas?ask").optBoolean("todos")
+
+    suspend fun addTodo(content: String) {
+        request("/api/atlas?todos", "POST", JSONObject().put("content", content.trim().take(500)))
+    }
+
+    /** The server ignores repeats with the same request ID. */
+    suspend fun capture(requestId: String, text: String, why: String?): CaptureReceipt {
+        val body = JSONObject().put("requestId", requestId).put("text", text)
         if (!why.isNullOrBlank()) body.put("why", why.trim())
-        val json = requestJson("/api/atlas", "POST", body)
-        return CaptureReceipt(
-            receiptId = json.optString("receiptId"),
-            count = json.optInt("count", 1),
-        )
+        val json = request("/api/atlas", "POST", body)
+        val receipt = json.text("receiptId") ?: throw IOException("The server didn’t confirm it.")
+        val records = json.optJSONArray("records").each { it.text("title") }
+        return CaptureReceipt(receipt, json.optInt("count", 1), records.singleOrNull())
     }
 
     suspend fun undo(receiptId: String) {
-        requestJson("/api/atlas", "DELETE", JSONObject().put("receiptId", receiptId))
+        request("/api/atlas", "DELETE", JSONObject().put("receiptId", receiptId))
     }
 
-    suspend fun librarianStatus(): LibrarianStatus {
-        return parseLibrarian(requestJson("/api/atlas?librarian"))
-    }
+    suspend fun librarianStatus(): LibrarianStatus = readLibrarian(request("/api/atlas?librarian"))
 
     suspend fun librarianAction(
         action: String,
@@ -189,60 +219,23 @@ class AtlasClient(val config: ServerConfig) {
         if (!instructions.isNullOrBlank()) body.put("instructions", instructions.trim())
         if (saveInstructions) body.put("saveInstructions", true)
         if (includeEdited) body.put("includeEdited", true)
-        return parseLibrarian(requestJson("/api/atlas?librarian", "POST", body))
+        return readLibrarian(request("/api/atlas?librarian", "POST", body))
     }
 
-    private fun parseRecords(arr: JSONArray?): List<AtlasRecord> {
-        if (arr == null) return emptyList()
-        val out = ArrayList<AtlasRecord>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val tagsArr = o.optJSONArray("tags")
-            val tags = buildList {
-                if (tagsArr != null) {
-                    for (t in 0 until tagsArr.length()) {
-                        val s = tagsArr.optString(t)
-                        if (s.isNotBlank()) add(s)
-                    }
-                }
-            }
-            out += AtlasRecord(
-                id = o.optString("id"),
-                title = o.optString("title", "Untitled"),
-                url = o.optString("url").ifBlank { null },
-                text = o.optString("text").ifBlank { null },
-                source = o.optString("source").ifBlank { null },
-                createdAt = o.optString("createdAt").ifBlank { null },
-                kind = o.optString("kind").ifBlank { null },
-                summary = o.optString("summary").ifBlank { null },
-                tags = tags,
-            )
-        }
-        return out
-    }
+    private fun readLibrarian(o: JSONObject) = LibrarianStatus(
+        running = o.optBoolean("running"),
+        phase = o.text("phase"),
+        total = o.optInt("total"),
+        organised = o.optInt("organised"),
+        remaining = o.optInt("remaining"),
+        model = o.text("model"),
+        unsyncedBookmarks = o.optInt("unsyncedBookmarks"),
+        organizeInstructions = o.text("organizeInstructions").orEmpty(),
+        syncHours = o.optJSONObject("sync")?.optInt("intervalHours") ?: 0,
+    )
 
-    private fun parseFacets(arr: JSONArray?): List<CatalogFacet> {
-        if (arr == null) return emptyList()
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                add(CatalogFacet(o.optString("name"), o.optInt("count", 0)))
-            }
-        }
-    }
-
-    private fun parseLibrarian(o: JSONObject): LibrarianStatus {
-        val syncObj = o.optJSONObject("sync")
-        return LibrarianStatus(
-            running = o.optBoolean("running", false),
-            phase = o.optString("phase").ifBlank { null },
-            total = o.optInt("total", 0),
-            organised = o.optInt("organised", 0),
-            remaining = o.optInt("remaining", 0),
-            model = o.optString("model").ifBlank { null },
-            unsyncedBookmarks = o.optInt("unsyncedBookmarks", 0),
-            organizeInstructions = o.optString("organizeInstructions", ""),
-            syncHours = syncObj?.optInt("intervalHours", 0) ?: 0,
-        )
+    private companion object {
+        /** Shared by the app, the share sheet and what's sent in the background. */
+        val sessions = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
     }
 }

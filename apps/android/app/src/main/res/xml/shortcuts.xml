@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/shortcut_save"
+        android:shortcutId="save"
+        android:shortcutShortLabel="@string/shortcut_save">
+        <intent
+            android:action="dev.denatlas.android.SAVE"
+            android:targetClass="dev.denatlas.android.MainActivity"
+            android:targetPackage="dev.denatlas.android" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/shortcut_ask"
+        android:shortcutId="ask"
+        android:shortcutShortLabel="@string/shortcut_ask">
+        <intent
+            android:action="dev.denatlas.android.ASK"
+            android:targetClass="dev.denatlas.android.MainActivity"
+            android:targetPackage="dev.denatlas.android" />
+    </shortcut>
+</shortcuts>
