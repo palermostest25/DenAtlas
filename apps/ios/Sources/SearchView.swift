@@ -38,6 +38,8 @@ struct SearchView: View {
             .atlasToolbar(settings: $settings, state: state)
             .onChange(of: state.words) { state.typed() }
             .onChange(of: state.asking) { state.typed() }
+            // Or the keyboard can come back with the tab, on top of the other tabs.
+            .onChange(of: state.tab) { typing = false }
         }
     }
 
@@ -52,7 +54,10 @@ struct SearchView: View {
             TextField(state.asking ? "Ask, or say what you think…" : "Names, links, tags, ports…", text: $state.words)
                 .focused($typing)
                 .submitLabel(state.asking ? .send : .search)
-                .onSubmit { if state.asking { state.ask() } }
+                .onSubmit {
+                    typing = false
+                    if state.asking { state.ask() }
+                }
                 .accessibilityIdentifier("search-box")
             if !state.words.isEmpty || (state.asking && state.answer != nil) {
                 Button("Clear", systemImage: "xmark.circle.fill") {
