@@ -2,12 +2,13 @@ import Foundation
 import Security
 
 /// The group the app shares with its share extension. A sideloaded app is given
-/// a longer bundle ID, and its group is named after that.
+/// a longer bundle ID, and its group is named after that. AltStore also says which.
 enum AppGroup {
     static var ids: [String] {
         let bundle = Bundle.main.bundleIdentifier ?? ""
         let app = bundle.hasSuffix(".share") ? String(bundle.dropLast(".share".count)) : bundle
-        return ["group.\(app)"] + (app == "dev.denatlas.ios" ? [] : ["group.dev.denatlas.ios"])
+        let told = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+        return told + ["group.\(app)"] + (app == "dev.denatlas.ios" ? [] : ["group.dev.denatlas.ios"])
     }
 
     /// Where both can write. An app without the group keeps to its own folder.

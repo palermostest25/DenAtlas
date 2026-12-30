@@ -70,8 +70,14 @@ jobs:
           xcodebuild -project DenAtlas.xcodeproj -scheme DenAtlas -sdk iphoneos -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build-device \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          # Sideloading apps look here for what the app needs: the group it shares with its share extension.
+          app=build-device/Build/Products/Release-iphoneos/DenAtlas.app
+          codesign -f -s - --entitlements ShareExtension/DenAtlasShare.entitlements "$app/PlugIns/DenAtlasShare.appex"
+          codesign -f -s - --entitlements Resources/DenAtlas.entitlements "$app"
+          codesign -d --entitlements - "$app" 2>&1 | grep group.dev.denatlas.ios
+          codesign -d --entitlements - "$app/PlugIns/DenAtlasShare.appex" 2>&1 | grep group.dev.denatlas.ios
           mkdir -p Payload
-          cp -R build-device/Build/Products/Release-iphoneos/DenAtlas.app Payload/DenAtlas.app
+          cp -R "$app" Payload/DenAtlas.app
           zip -qry DenAtlas-ios-unsigned.ipa Payload
           xcodebuild -project DenAtlas.xcodeproj -scheme DenAtlas -sdk iphonesimulator -configuration Release \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim \
